@@ -3,6 +3,20 @@ module elementary_functions
 
     implicit none
 
+    interface is_close
+        module procedure is_close_real32
+        module procedure is_close_complex32
+        module procedure is_close_real64
+        module procedure is_close_complex64
+    end interface
+
+    interface is_small
+        module procedure is_small_real32
+        module procedure is_small_complex32
+        module procedure is_small_real64
+        module procedure is_small_complex64
+    end interface
+
     interface sgn
         module procedure sgn_int32
         module procedure sgn_real32
@@ -15,6 +29,72 @@ module elementary_functions
     end interface
 
     contains
+
+    ! Check two numbers are close to each other
+    pure elemental function is_close_real32(x, y) result(is_close)
+        implicit none
+        real(real32), intent(in) :: x, y
+        logical :: is_close
+
+        is_close = (abs(x - y) / abs(x + y) < 1e-12)
+    end function
+
+    pure elemental function is_close_complex32(x, y) result(is_close)
+        implicit none
+        complex(real32), intent(in) :: x, y
+        logical :: is_close
+
+        is_close = (abs(x - y) / abs(x + y) < 1e-12)
+    end function
+
+    pure elemental function is_close_real64(x, y) result(is_close)
+        implicit none
+        real(real64), intent(in) :: x, y
+        logical :: is_close
+
+        is_close = (abs(x - y) / abs(x + y) < 1e-12)
+    end function
+
+    pure elemental function is_close_complex64(x, y) result(is_close)
+        implicit none
+        complex(real64), intent(in) :: x, y
+        logical :: is_close
+
+        is_close = (abs(x - y) / abs(x + y) < 1e-12)
+    end function
+
+    ! Check if number is close to zero
+    pure elemental function is_small_real32(x) result(is_small)
+        implicit none
+        real(real32), intent(in) :: x
+        logical :: is_small
+
+        is_small = (abs(x) < 1e-12)
+    end function
+
+    pure elemental function is_small_complex32(x) result(is_small)
+        implicit none
+        complex(real32), intent(in) :: x
+        logical :: is_small
+
+        is_small = (abs(x) < 1e-12)
+    end function
+
+    pure elemental function is_small_real64(x) result(is_small)
+        implicit none
+        real(real64), intent(in) :: x
+        logical :: is_small
+
+        is_small = (abs(x) < 1e-12)
+    end function
+
+    pure elemental function is_small_complex64(x) result(is_small)
+        implicit none
+        complex(real64), intent(in) :: x
+        logical :: is_small
+
+        is_small = (abs(x) < 1e-12)
+    end function
 
     ! Calculate error on quantity from jackknife bins
     function jackknife_error(data)

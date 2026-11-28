@@ -1,6 +1,6 @@
 module D4_loops
     use matrix_glueball_3d_parameters
-    use elementary_functions, only: exp_phase
+    use elementary_functions, only: exp_phase, is_close, is_small
     use linalg, only: trace
     use lattice, only: site_coordinates, site_index, periodic
     
@@ -205,24 +205,6 @@ module D4_loops
     !    operator basis for a given state, as degenerate loops will lead to a singular correlation matrix.
     !
     ! ------------------------------------------------------------------------------------------------------- !
-
-    ! Check two loops are close to each other
-    pure elemental function is_close(x, y)
-        implicit none
-        complex(real64), intent(in) :: x, y
-        logical :: is_close
-
-        is_close = (abs(x - y) / abs(x + y) < 1e-12)
-    end function
-
-    ! Check if loop is close to zero
-    pure elemental function is_small(x)
-        implicit none
-        complex(real64), intent(in) :: x
-        logical :: is_small
-
-        is_small = (abs(x) < 1e-12)
-    end function
 
     ! Determine which sets of loops are degenerate with each other
     ! phi(g) = \sum_{x,y} loop_propagator(x,y,g) 
