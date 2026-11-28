@@ -207,20 +207,29 @@ module D4_loops
     ! ------------------------------------------------------------------------------------------------------- !
 
     ! Check two loops are close to each other
-    pure function is_close(x, y)
+    pure elemental function is_close(x, y)
         implicit none
         complex(real64), intent(in) :: x, y
         logical :: is_close
 
-        is_close = (abs(y - x) < 1e-12)
+        is_close = (abs(x - y) / abs(x + y) < 1e-12)
+    end function
+
+    ! Check if loop is close to zero
+    pure elemental function is_small(x)
+        implicit none
+        complex(real64), intent(in) :: x
+        logical :: is_small
+
+        is_small = (abs(x) < 1e-12)
     end function
 
     ! Determine which sets of loops are degenerate with each other
     ! phi(g) = \sum_{x,y} loop_propagator(x,y,g) 
-    function interloop_degeneracy(phi) result(distinct_loops)
+    subroutine interloop_degeneracy(phi, distinct_loops)
         implicit none
         complex(real64), intent(in) :: phi(:,:)
-        logical :: distinct_loops(size(phi, dim=2))
+        logical, intent(inout) :: distinct_loops(size(phi, dim=2))
 
         integer(int32) :: num_sets_loops, i, j, g, g_prime
         logical :: loop_equivilance_matrix(8,8)
@@ -228,26 +237,82 @@ module D4_loops
         ! Get number of sets of loops
         num_sets_loops = size(phi, dim=2)
 
-        ! Default all loops to be distinct from one another
-        distinct_loops = .true.
-
         ! Compare loop j with all previous loops. If it is equivilant to any previous loop, distinct_loops(j) is set to false
         do j = 2, num_sets_loops
-            do i = 1, j-1
-                ! Compute the logical matrix with elements g, g' as true if phi(g, i) = phi(gg', j) and false otherwise
-                do concurrent (g = 1:8, g_prime = 1:8)
-                    loop_equivilance_matrix(g, g_prime) = is_close(&
-                        phi(g, i), &
-                        phi(multiply_D4_elements(g, g_prime), j)&
-                    )
-                enddo
+            ! Only test whether loop is distinct if it has not already been found to be degenerate with another loop
+            if (distinct_loops(j)) then
+                ! Compare loop j with all previously-calculated loops
+                do i = 1, j-1
+                    ! Compute the logical matrix with elements g, g' as true if phi(g, i) = phi(gg', j) and false otherwise
+                    do concurrent (g = 1:8, g_prime = 1:8)
+                        loop_equivilance_matrix(g, g_prime) = is_close(&
+                            phi(g, i), &
+                            phi(multiply_D4_elements(g, g_prime), j)&
+                        )
+                    enddo
 
-                ! Loops phi(i) and phi(j) are defined as equivilant if there exists a g' such that phi(g, i) = phi(gg', j) for all g. This means phi(i) and phi(j) are equivilant if the logical matrix contains a column where all elements are true.
-                if (any(all(loop_equivilance_matrix, dim=1))) then
-                    distinct_loops(j) = .false.
-                    exit
-                endif
-            enddo
+                    ! Loops phi(i) and phi(j) are defined as equivilant if there exists a g' such that phi(g, i) = phi(gg', j) for all g. This means phi(i) and phi(j) are equivilant if the logical matrix contains a column where all elements are true.
+                    if (any(all(loop_equivilance_matrix, dim=1))) then
+                        distinct_loops(j) = .false.
+                        exit
+                    endif
+                enddo
+            endif
         enddo
-    end function
+    end subroutine
+
+    ! Determine which transformations of the same loop are degenerate with each other, and find the indices of the transformation they are degenerate with
+    subroutine intraloop_degeneracy(phi, distinct_loops, equivalent_index)
+        implicit none
+        complex(real64), intent(in) :: phi(:,:)
+        logical, intent(in) :: distinct_loops(size(phi, dim=2))
+        integer(int32), intent(out) :: equivalent_index(8, size(phi, dim=2))
+
+        integer(int32) :: g, g_prime, i
+
+        ! Initialise all equivalent indices to zero
+        equivalent_index = 0
+
+        ! Iterate over all provided loops
+        do i = 1, size(phi, dim=2)
+            ! Only check equivalence if the loop has not already been found to be degenerate
+            if (distinct_loops(i)) then
+                ! Check all transformations against all previous transformations for equivalence
+                do g = 1, 8
+                    do g_prime = 1, g-1
+                        if (is_close(phi(g, i), phi(g_prime, i))) then
+                            ! In this case, phi(g') is equal to phi(g) (g is equivalent to g' for this loop), so equivalent_index(g) = g'
+                            equivalent_index(g, i) = g_prime
+                        endif
+                    enddo
+                enddo
+            endif
+        enddo
+    end subroutine
+
+    ! Find interloop and intraloop degeneracies
+    subroutine get_degeneracies(phi, distinct_loops, equivalent_index)
+        implicit none
+        complex(real64), intent(in) :: phi(:,:)
+        logical, intent(out) :: distinct_loops(size(phi, dim=2))
+        integer(int32), intent(out) :: equivalent_index(8, size(phi, dim=2))
+
+        integer(int32) :: i
+
+        ! Initialise array of distinct loop identifiers as all loops being distinct
+        distinct_loops = .true.
+
+        ! Ignore any loops where any of the set of transformations are zero
+        do i = 1, size(phi, dim=2)
+            if (any(is_small(phi(:, i)))) then
+                distinct_loops(i) = .false.
+            endif
+        enddo
+
+        ! Ignore any loops where the whole set is degenerate with another
+        call interloop_degeneracy(phi, distinct_loops)
+
+        ! Get degeneracies of symmetry transformations of distinct loops
+        call intraloop_degeneracy(phi, distinct_loops, equivalent_index)
+    end subroutine
 end module D4_loops
