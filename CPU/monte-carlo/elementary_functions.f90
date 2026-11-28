@@ -36,7 +36,7 @@ module elementary_functions
         real(real32), intent(in) :: x, y
         logical :: is_close
 
-        is_close = (abs(x - y) / abs(x + y) < 1e-12)
+        is_close = (abs(x - y) / abs(x + y) < 1e-6)
     end function
 
     pure elemental function is_close_complex32(x, y) result(is_close)
@@ -44,7 +44,7 @@ module elementary_functions
         complex(real32), intent(in) :: x, y
         logical :: is_close
 
-        is_close = (abs(x - y) / abs(x + y) < 1e-12)
+        is_close = (abs(x - y) / abs(x + y) < 1e-6)
     end function
 
     pure elemental function is_close_real64(x, y) result(is_close)
@@ -69,7 +69,7 @@ module elementary_functions
         real(real32), intent(in) :: x
         logical :: is_small
 
-        is_small = (abs(x) < 1e-12)
+        is_small = (abs(x) < 1e-6)
     end function
 
     pure elemental function is_small_complex32(x) result(is_small)
@@ -77,7 +77,7 @@ module elementary_functions
         complex(real32), intent(in) :: x
         logical :: is_small
 
-        is_small = (abs(x) < 1e-12)
+        is_small = (abs(x) < 1e-6)
     end function
 
     pure elemental function is_small_real64(x) result(is_small)
