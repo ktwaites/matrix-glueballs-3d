@@ -471,13 +471,11 @@ module staggered_fermion_matrix
         integer(int32) :: column
 
         ! Each column has independent CG workspace and output.
-        !$omp parallel do default(shared) private(column) schedule(static)
         do column = 1, SLICE_SUBSET_VOLUME            
             ! Use conjugate gradient to solve for the next column of A_inv
             call solve_BCG(K, K_s_inv(:,:,:,column), column, mass, epsilon, sublattice, &
                            zero_initial_guess=.true.)
         enddo
-        !$omp end parallel do
     end subroutine
 
 
@@ -575,13 +573,11 @@ module staggered_fermion_matrix
         M_dagger = define_M_dagger(links)
         K = define_K(links)
 
-        ! Columns and parity blocks are independent.
-        !$omp parallel do default(shared) private(column) schedule(static)
+        ! Invert the odd and even blocks column by column.
         do column = 1, SLICE_SUBSET_VOLUME
             call solve_BCG(K, K_o_inv(:,:,:,column), column, mass, epsilon, 1, zero_initial_guess=.true.)
             call solve_BCG(K, K_e_inv(:,:,:,column), column, mass, epsilon, 2, zero_initial_guess=.true.)
         enddo
-        !$omp end parallel do
 
         ! Construct M_inv
         M_inv = construct_M_inv(M_dagger, K_o_inv, K_e_inv, mass)
