@@ -248,21 +248,31 @@ module D4_loops
         implicit none
         complex(real64), intent(in) :: phi(:,:)
         logical, intent(in) :: distinct_loops(size(phi, dim=2))
-        integer(int32), intent(out) :: equivalent_index(8, size(phi, dim=2))
+        integer(int32), allocatable, intent(out) :: equivalent_index(:,:)
 
-        integer(int32) :: g, g_prime, i
+        integer(int32) :: g, g_prime, i, loop, num_distinct_loops
+
+        ! Find number of distinct loops in basis
+        num_distinct_loops = count(distinct_loops)
+
+        ! Only store equivalent indices for distinct loops to prevent storage of redundant information
+        allocate(equivalent_index(8, num_distinct_loops))
 
         ! Initialise all equivalent indices to zero
         equivalent_index = 0
 
         ! Iterate over all provided loops
-        do i = 1, size(phi, dim=2)
+        i = 0
+        do loop = 1, size(phi, dim=2)
             ! Only check equivalence if the loop has not already been found to be degenerate
-            if (distinct_loops(i)) then
+            if (distinct_loops(loop)) then
+                ! Update distinct loop index
+                i = i + 1
+
                 ! Check all transformations against all previous transformations for equivalence
                 do g = 1, 8
                     do g_prime = 1, g-1
-                        if (is_close(phi(g, i), phi(g_prime, i))) then
+                        if (is_close(phi(g, loop), phi(g_prime, loop))) then
                             ! In this case, phi(g') is equal to phi(g) (g is equivalent to g' for this loop), so equivalent_index(g) = g'
                             equivalent_index(g, i) = g_prime
                         endif
@@ -277,7 +287,7 @@ module D4_loops
         implicit none
         complex(real64), intent(in) :: phi(:,:)
         logical, intent(out) :: distinct_loops(size(phi, dim=2))
-        integer(int32), intent(out) :: equivalent_index(8, size(phi, dim=2))
+        integer(int32), allocatable, intent(out) :: equivalent_index(:,:)
 
         integer(int32) :: i
 
