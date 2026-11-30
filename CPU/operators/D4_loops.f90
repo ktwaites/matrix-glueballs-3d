@@ -356,20 +356,22 @@ module D4_loops
         if (present(vertex_coords)) then
             ! Attempt to load info from file, if unsuccessful use vertex_coords supplied
             if (present(load_info)) then
-                ! Attempt to load info from file
-                if (present(ierr)) then
-                    call loops%load_loop_info(ierr)
-                else
-                    write(*, '(a, 4x, a)') "[Error][init_loop]", "ierr must be passed alognside load_info"
-                    error stop
-                endif
+                if (load_info) then
+                    ! Attempt to load info from file
+                    if (present(ierr)) then
+                        call loops%load_loop_info(ierr)
+                    else
+                        write(*, '(a, 4x, a)') "[Error][init_loop]", "ierr must be passed alognside load_info"
+                        error stop
+                    endif
 
-                ! If successful, leave function
-                if (ierr == 0) then
-                    return
-                else
-                    write(*, '(a, 4x, a)') "[Warning][init_loop]", &
-                    "Could not load loop info, defaulting to vertex_coords supplied"
+                    ! If successful, leave function
+                    if (ierr == 0) then
+                        return
+                    else
+                        write(*, '(a, 4x, a)') "[Warning][init_loop]", &
+                        "Could not load loop info, defaulting to vertex_coords supplied"
+                    endif
                 endif
             endif
 
@@ -399,6 +401,7 @@ module D4_loops
 
             ! Allocate interloop degeneracy array
             allocate(loops%distinct_loops(loops%number_of_loops))
+            loops%distinct_loops = .true.
             call reset_loop_classification(loops)
 
             ! Save info code as 1 if supplied
@@ -406,20 +409,22 @@ module D4_loops
         else
             ! Attempt to load info from file
             if (present(load_info)) then
-                ! Attempt to load info from file
-                if (present(ierr)) then
-                    call loops%load_loop_info(ierr)
-                else
-                    write(*, '(a, 4x, a)') "[Error][init_loop]", "ierr must be passed alognside load_info"
-                    error stop
-                endif
+                if (load_info) then
+                    ! Attempt to load info from file
+                    if (present(ierr)) then
+                        call loops%load_loop_info(ierr)
+                    else
+                        write(*, '(a, 4x, a)') "[Error][init_loop]", "ierr must be passed alognside load_info"
+                        error stop
+                    endif
 
-                ! If successful, leave function
-                if (ierr == 0) then
-                    return
-                else
-                    write(*, '(a, 4x, a)') "[Error][init_loop]", &
-                    "Could not load loop info, no vertex_coords supplied"
+                    ! If successful, leave function
+                    if (ierr == 0) then
+                        return
+                    else
+                        write(*, '(a, 4x, a)') "[Error][init_loop]", &
+                        "Could not load loop info, no vertex_coords supplied"
+                    endif
                 endif
             else
                 write(*, '(a, 4x, a)') "[Error][init_loop]", &

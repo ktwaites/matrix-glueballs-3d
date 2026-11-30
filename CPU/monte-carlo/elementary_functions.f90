@@ -36,7 +36,7 @@ module elementary_functions
         real(real32), intent(in) :: x, y
         logical :: is_close
 
-        is_close = (abs(x - y) / abs(x + y) < 1e-6)
+        is_close = (abs(x - y) < epsilon(1.0_real32) + 1e-6 * max(abs(x), abs(y)))
     end function
 
     pure elemental function is_close_complex32(x, y) result(is_close)
@@ -44,7 +44,7 @@ module elementary_functions
         complex(real32), intent(in) :: x, y
         logical :: is_close
 
-        is_close = (abs(x - y) / abs(x + y) < 1e-6)
+        is_close = (abs(x - y) < epsilon(1.0_real32) + 1e-6 * max(abs(x), abs(y)))
     end function
 
     pure elemental function is_close_real64(x, y) result(is_close)
@@ -52,7 +52,7 @@ module elementary_functions
         real(real64), intent(in) :: x, y
         logical :: is_close
 
-        is_close = (abs(x - y) / abs(x + y) < 1e-12)
+        is_close = (abs(x - y) < epsilon(1.0_real64) + 1e-12 * max(abs(x), abs(y)))
     end function
 
     pure elemental function is_close_complex64(x, y) result(is_close)
@@ -60,7 +60,7 @@ module elementary_functions
         complex(real64), intent(in) :: x, y
         logical :: is_close
 
-        is_close = (abs(x - y) / abs(x + y) < 1e-12)
+        is_close = (abs(x - y) < epsilon(1.0_real64) + 1e-12 * max(abs(x), abs(y)))
     end function
 
     ! Check if number is close to zero
