@@ -6,18 +6,19 @@ module D4_loops
     
     implicit none
 
-    private :: transform_loop_vertices, translated_paths_match
+    private :: transform_loop_vertices, translated_paths_match, reset_loop_classification, loop_values_equal
 
     complex(real64), allocatable :: momentum_phase(:,:,:)
-    integer(int32) :: multiply_D4_elements(8,8)
+    integer(int32) :: multiply_D4_elements(8,8) = 0
 
     type loop_length
         private
 
-        integer(int32) :: number_of_vertices ! Number of vertices in loops
-        integer(int32) :: number_of_loops ! Number of sets of loops of this length
+        integer(int32) :: number_of_vertices = 0 ! Number of vertices in loops
+        integer(int32) :: number_of_loops = 0 ! Number of sets of loops of this length
         integer(int32), allocatable :: vertex_coordinates(:,:,:) ! Coordinates of vertices of loops
         logical, allocatable :: distinct_loops(:) ! Labels as to which sets of loops are degenerate with others
+        logical, allocatable :: enabled_loops(:) ! Loops selected at initialization
         integer(int32), allocatable :: distinct_loop_index(:) ! Provides mapping of indices from [1,...,<number of loops>] to [1,...,<number of distinct loops>]. This is used to access the correct element of equivalent_index.
         integer(int32), allocatable :: equivalent_index(:,:) ! Labels as to which transformations are degenerate in a set of symmetry transformations of a given loop
         complex(real64), allocatable :: phi(:,:,:) ! Numerical values of all distinct loops, indexed by symmetry transformation and loop index, measured on a given field configuration
@@ -30,6 +31,11 @@ module D4_loops
             procedure :: path_intraloop_degeneracy
 
             procedure :: path_interloop_degeneracy
+
+            procedure :: get_degeneracies
+            procedure :: get_distinct_loops
+            procedure :: get_distinct_loop_index
+            procedure :: get_equivalent_index
     end type
 
     contains
@@ -53,6 +59,7 @@ module D4_loops
         integer(int32) :: q, x, Id(2,2), R(2,2), P(2,2), result(2,2), group_elements(2,2,8), i, j, k
 
         ! Allocate momentum phases array
+        if (allocated(momentum_phase)) deallocate(momentum_phase)
         allocate(momentum_phase(LS, LS, -(LS/2 - 1) : LS/2))
 
         ! Calculate phase factor for each site for each momentum index q
@@ -126,8 +133,7 @@ module D4_loops
     !    or not
     !
     ! Outputs:
-    !  * phi(LS, LS, 8): translations and symmetry transformations of matrix operator constructed from
-    !    vertex_coordinates. phi(x+1, y+1, g) uses translation (x, y), with x and y in [0, LS-1].
+    !  * phi(LS, LS, 8): phi(x, y, g) uses translation (x, y), with x,y in [1, LS].
     !
     ! -----------------------------------------------------------------------------------------------------  !
 
@@ -165,17 +171,26 @@ module D4_loops
         end select
     end subroutine transform_loop_vertices
 
-    ! Calculate all translations and symmetry transformations of a given matrix operator defined through vertex_coordinates
-    function loop_propagator(loops, loop_index, propagator_matrix) result(phi)
+    ! Calculate representative transformations, or all of them if calculate_all
+    ! is true. Geometric equivalents can differ at fixed position or momentum.
+    function loop_propagator(loops, loop_index, propagator_matrix, calculate_all) result(phi)
         implicit none
-        class(loop_length), intent(inout) :: loops
+        class(loop_length), intent(in) :: loops
         integer(int32), intent(in) :: loop_index
         complex(real32), intent(in) :: propagator_matrix(NCOL, NCOL, SLICE_VOLUME, SLICE_VOLUME)
+        logical, intent(in), optional :: calculate_all
         complex(real64) :: phi(LS, LS, 8)
 
         complex(real64) :: loop_matrix(NCOL, NCOL)
         integer(int32), allocatable :: transformed_coords(:,:), coords(:,:), sites(:)
         integer(int32) :: g, x, y, i
+        logical :: all_transforms
+
+        if (.not. allocated(loops%distinct_loops)) error stop 'loop_propagator: initialize loops first'
+        if (loop_index < 1 .or. loop_index > loops%number_of_loops) &
+            error stop 'loop_propagator: invalid loop index'
+        all_transforms = .false.
+        if (present(calculate_all)) all_transforms = calculate_all
 
         ! Check if loop should be calculated, and output 0.0 if not
         if (.not. loops%distinct_loops(loop_index)) then
@@ -191,7 +206,7 @@ module D4_loops
         ! Calculate all symmetry transformations and translations of the loop defined by vertex_coordinates
         do g = 1, 8
             ! Ignore symmetry transfomations that are not needed
-            if (loops%equivalent_index(g, loops%distinct_loop_index(loop_index)) == 0) then
+            if (all_transforms .or. loops%equivalent_index(g, loops%distinct_loop_index(loop_index)) == 0) then
                 ! Transform loop by symmetry transformation indexed by g
                 call transform_loop_vertices(loops%vertex_coordinates(:, :, loop_index), g, transformed_coords)
 
@@ -230,10 +245,11 @@ module D4_loops
 
     ! --------------------------------------- Setup loops class member -------------------------------------- !
 
-    subroutine init_loop(loops, vertex_coords)
+    subroutine init_loop(loops, vertex_coords, distinct_loops)
         implicit none
         class(loop_length), intent(inout) :: loops
         integer(int32), intent(in) :: vertex_coords(:,:,:)
+        logical, intent(in), optional :: distinct_loops(:)
 
         ! Check vertex_coords gives valid coordinates in 2 dimensions
         if (size(vertex_coords, dim=1) /= 2) then
@@ -241,6 +257,18 @@ module D4_loops
             "vertex_coords must give coordinates in 2 dimensions. First dimensions must have size 2."
             error stop
         endif
+
+        if (size(vertex_coords, 2) < 1 .and. size(vertex_coords, 3) > 0) &
+            error stop 'init_loop: paths must have at least one vertex'
+        if (present(distinct_loops)) then
+            if (size(distinct_loops) /= size(vertex_coords, 3)) &
+                error stop 'init_loop: incompatible distinct_loops size'
+        endif
+
+        if (allocated(loops%vertex_coordinates)) deallocate(loops%vertex_coordinates)
+        if (allocated(loops%distinct_loops)) deallocate(loops%distinct_loops)
+        if (allocated(loops%enabled_loops)) deallocate(loops%enabled_loops)
+        if (allocated(loops%phi)) deallocate(loops%phi)
 
         ! Get number of vertices of loops and number of loop sets from vertex_coords
         loops%number_of_vertices = size(vertex_coords, dim=2)
@@ -251,8 +279,57 @@ module D4_loops
         loops%vertex_coordinates = vertex_coords
 
         ! Allocate interloop degeneracy array
-        allocate(loops%distinct_loops(loops%number_of_loops))
+        allocate(loops%distinct_loops(loops%number_of_loops), loops%enabled_loops(loops%number_of_loops))
+        loops%enabled_loops = .true.
+        if (present(distinct_loops)) loops%enabled_loops = distinct_loops
+        loops%distinct_loops = loops%enabled_loops
+        call reset_loop_classification(loops)
     end subroutine
+
+    ! Reset the compact map and compute all transformations until classified.
+    subroutine reset_loop_classification(loops)
+        implicit none
+        class(loop_length), intent(inout) :: loops
+        integer(int32) :: i, n
+
+        if (allocated(loops%distinct_loop_index)) deallocate(loops%distinct_loop_index)
+        if (allocated(loops%equivalent_index)) deallocate(loops%equivalent_index)
+        allocate(loops%distinct_loop_index(loops%number_of_loops), &
+                 loops%equivalent_index(8, count(loops%distinct_loops)))
+        loops%distinct_loop_index = 0
+        loops%equivalent_index = 0
+        n = 0
+        do i = 1, loops%number_of_loops
+            if (loops%distinct_loops(i)) then
+                n = n + 1
+                loops%distinct_loop_index(i) = n
+            endif
+        enddo
+    end subroutine reset_loop_classification
+
+    function get_distinct_loops(loops) result(values)
+        implicit none
+        class(loop_length), intent(in) :: loops
+        logical, allocatable :: values(:)
+        if (.not. allocated(loops%distinct_loops)) error stop 'get_distinct_loops: initialize loops first'
+        values = loops%distinct_loops
+    end function get_distinct_loops
+
+    function get_distinct_loop_index(loops) result(values)
+        implicit none
+        class(loop_length), intent(in) :: loops
+        integer(int32), allocatable :: values(:)
+        if (.not. allocated(loops%distinct_loop_index)) error stop 'get_distinct_loop_index: initialize loops first'
+        values = loops%distinct_loop_index
+    end function get_distinct_loop_index
+
+    function get_equivalent_index(loops) result(values)
+        implicit none
+        class(loop_length), intent(in) :: loops
+        integer(int32), allocatable :: values(:,:)
+        if (.not. allocated(loops%equivalent_index)) error stop 'get_equivalent_index: initialize loops first'
+        values = loops%equivalent_index
+    end function get_equivalent_index
 
 
     ! ------------------------------------------ Loop degeneracies ------------------------------------------ !
@@ -283,13 +360,15 @@ module D4_loops
         integer(int32) :: transformed_coordinates(2, loops%number_of_vertices, 8)
         logical :: allow_reversal_
 
+        if (.not. allocated(loops%distinct_loops)) error stop 'path_intraloop_degeneracy: initialize loops first'
+        if (LS <= 0) error stop 'path_intraloop_degeneracy: lattice size must be positive'
+
         ! Set path-reversal default setting
         allow_reversal_ = .true.
         if (present(allow_reversal)) allow_reversal_ = allow_reversal
 
         ! Allocate equivalent index array based on how many distinct loop sets we have
-        allocate(loops%equivalent_index(8, count(loops%distinct_loops)), &
-        loops%distinct_loop_index(loops%number_of_loops))
+        call reset_loop_classification(loops)
 
         ! Set all transformations of all loops to be distinct initally
         loops%equivalent_index = 0
@@ -378,11 +457,15 @@ module D4_loops
         logical, intent(in), optional :: allow_reversal
         integer(int32) :: j, i, g
         integer(int32) :: transformed_coordinates(2, loops%number_of_vertices, 8)
-        logical :: allow_reversal_
+        logical :: allow_reversal_, changed
+
+        if (.not. allocated(loops%distinct_loops)) error stop 'path_interloop_degeneracy: initialize loops first'
+        if (LS <= 0) error stop 'path_interloop_degeneracy: lattice size must be positive'
 
         ! Set default path-reversal setting
         allow_reversal_ = .true.
         if (present(allow_reversal)) allow_reversal_ = allow_reversal
+        changed = .false.
 
         ! Check all loops with all previous loops
         do j = 2, loops%number_of_loops
@@ -412,6 +495,7 @@ module D4_loops
                             allow_reversal_)&
                         ) then
                         loops%distinct_loops(j) = .false.
+                        changed = .true.
                         exit
                     endif
                 enddo
@@ -420,7 +504,22 @@ module D4_loops
                 if (.not. loops%distinct_loops(j)) exit
             enddo
         enddo
+        ! A changed selection invalidates the compact indices and intra-loop classes.
+        if (changed) call reset_loop_classification(loops)
     end subroutine path_interloop_degeneracy
+
+    ! Preserve the numerical comparison while handling equal zeros and opposite values.
+    pure logical function loop_values_equal(a, b) result(equal)
+        implicit none
+        complex(real64), intent(in) :: a, b
+        if (a == b) then
+            equal = .true.
+        elseif (abs(a + b) == 0.0_real64) then
+            equal = .false.
+        else
+            equal = is_close(a, b)
+        endif
+    end function loop_values_equal
 
     ! Determine which sets of loops are degenerate with each other
     ! phi(g) = \sum_{x,y} loop_propagator(x,y,g) 
@@ -432,6 +531,9 @@ module D4_loops
         integer(int32) :: num_sets_loops, i, j, g, g_prime
         logical :: loop_equivilance_matrix(8,8)
 
+        if (size(phi, 1) /= 8) error stop 'interloop_degeneracy: expected eight transformations'
+        if (any(multiply_D4_elements == 0)) error stop 'interloop_degeneracy: call setup_loops first'
+
         ! Get number of sets of loops
         num_sets_loops = size(phi, dim=2)
 
@@ -441,9 +543,10 @@ module D4_loops
             if (distinct_loops(j)) then
                 ! Compare loop j with all previously-calculated loops
                 do i = 1, j-1
+                    if (.not. distinct_loops(i)) cycle
                     ! Compute the logical matrix with elements g, g' as true if phi(g, i) = phi(gg', j) and false otherwise
                     do concurrent (g = 1:8, g_prime = 1:8)
-                        loop_equivilance_matrix(g, g_prime) = is_close(&
+                        loop_equivilance_matrix(g, g_prime) = loop_values_equal(&
                             phi(g, i), &
                             phi(multiply_D4_elements(g, g_prime), j)&
                         )
@@ -468,6 +571,8 @@ module D4_loops
 
         integer(int32) :: g, g_prime, i, loop, num_distinct_loops
 
+        if (size(phi, 1) /= 8) error stop 'intraloop_degeneracy: expected eight transformations'
+
         ! Find number of distinct loops in basis
         num_distinct_loops = count(distinct_loops)
 
@@ -488,7 +593,7 @@ module D4_loops
                 ! Check all transformations against all previous transformations for equivalence
                 do g = 1, 8
                     do g_prime = 1, g-1
-                        if (is_close(abs(phi(g, loop)), abs(phi(g_prime, loop)))) then
+                        if (loop_values_equal(phi(g, loop), phi(g_prime, loop))) then
                             ! In this case, phi(g') is equal to phi(g) (g is equivalent to g' for this loop), so equivalent_index(g) = g'
                             equivalent_index(g, i) = g_prime
                             exit
@@ -499,24 +604,24 @@ module D4_loops
         enddo
     end subroutine
 
-    ! Find interloop and intraloop degeneracies using exact gemoetric functions, and ignore loops that give vanishingly small propagators
-    subroutine get_degeneracies(loops, propagator_matrix)
+    ! Filter small zero-momentum loops and find geometric degeneracies.
+    ! Each call starts from the selection supplied to init.
+    subroutine get_degeneracies(loops, propagator_matrix, allow_reversal)
         implicit none
         class(loop_length), intent(inout) :: loops
         complex(real32), intent(in) :: propagator_matrix(NCOL, NCOL, SLICE_VOLUME, SLICE_VOLUME)
+        logical, intent(in), optional :: allow_reversal
 
         complex(real64) :: phi(LS, LS, 8)
         integer(int32) :: i
 
-        ! Initialise array of distinct loop identifiers as all loops being distinct
-        allocate(loops%distinct_loop_index(loops%number_of_loops), &
-        loops%equivalent_index(8, loops%number_of_loops))
-        loops%distinct_loops = .true.
-        loops%distinct_loop_index = [(i, i = 1, loops%number_of_loops)]
-        loops%equivalent_index = 0
+        if (.not. allocated(loops%distinct_loops)) error stop 'get_degeneracies: initialize loops first'
+        loops%distinct_loops = loops%enabled_loops
+        call reset_loop_classification(loops)
 
         ! Ignore any loops where any of the set of transformations are zero
         do i = 1, loops%number_of_loops
+            if (.not. loops%distinct_loops(i)) cycle
             ! Calculate loop
             phi = loops%loop_propagator(i, propagator_matrix)
 
@@ -526,13 +631,12 @@ module D4_loops
             endif
         enddo
 
-        ! Deallocate distinct_loop_index and equivalent_index so that they can be populated correctly
-        deallocate(loops%distinct_loop_index, loops%equivalent_index)
+        call reset_loop_classification(loops)
 
         ! Ignore any loops where the whole set is degenerate with another
-        call loops%path_interloop_degeneracy()
+        call loops%path_interloop_degeneracy(allow_reversal)
 
         ! Get degeneracies of symmetry transformations of distinct loops
-        call loops%path_intraloop_degeneracy()
+        call loops%path_intraloop_degeneracy(allow_reversal)
     end subroutine
 end module D4_loops
