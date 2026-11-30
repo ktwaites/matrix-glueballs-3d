@@ -6,6 +6,8 @@ module D4_loops
     
     implicit none
 
+    private :: transform_loop_vertices, translated_paths_match
+
     complex(real64), allocatable :: momentum_phase(:,:,:)
     integer(int32) :: multiply_D4_elements(8,8)
 
@@ -104,9 +106,43 @@ module D4_loops
     !
     ! Outputs:
     !  * phi(LS, LS, 8): translations and symmetry transformations of matrix operator constructed from
-    !    vertex_coordinates
+    !    vertex_coordinates. phi(x+1, y+1, g) uses translation (x, y), with x and y in [0, LS-1].
     !
     ! -----------------------------------------------------------------------------------------------------  !
+
+    ! Apply the same D4 transformation convention everywhere paths are used.
+    subroutine transform_loop_vertices(vertex_coordinates, g, transformed_coords)
+        implicit none
+        integer(int32), intent(in) :: vertex_coordinates(:,:), g
+        integer(int32), intent(out) :: transformed_coords(:,:)
+
+        select case (g)
+        case (1) ! Id
+            transformed_coords = vertex_coordinates
+        case (2) ! R
+            transformed_coords(1,:) = -vertex_coordinates(2,:)
+            transformed_coords(2,:) = vertex_coordinates(1,:)
+        case (3) ! R2
+            transformed_coords = -vertex_coordinates
+        case (4) ! R3
+            transformed_coords(1,:) = vertex_coordinates(2,:)
+            transformed_coords(2,:) = -vertex_coordinates(1,:)
+        case (5) ! P
+            transformed_coords(1,:) = -vertex_coordinates(1,:)
+            transformed_coords(2,:) = vertex_coordinates(2,:)
+        case (6) ! PR
+            transformed_coords(1,:) = vertex_coordinates(2,:)
+            transformed_coords(2,:) = vertex_coordinates(1,:)
+        case (7) ! PR2
+            transformed_coords(1,:) = vertex_coordinates(1,:)
+            transformed_coords(2,:) = -vertex_coordinates(2,:)
+        case (8) ! PR3
+            transformed_coords(1,:) = -vertex_coordinates(2,:)
+            transformed_coords(2,:) = -vertex_coordinates(1,:)
+        case default
+            error stop 'transform_loop_vertices: invalid D4 transformation'
+        end select
+    end subroutine transform_loop_vertices
 
     ! Calculate all translations and symmetry transformations of a given matrix operator defined through vertex_coordinates
     function loop_propagator(vertex_coordinates, propagator_matrix, calculate_loop) result(phi)
@@ -117,79 +153,48 @@ module D4_loops
         complex(real64) :: phi(LS, LS, 8)
 
         complex(real64) :: loop_matrix(NCOL, NCOL)
-        integer(int32), allocatable :: translated_coords(:,:), coords(:,:), sites(:)
+        integer(int32), allocatable :: transformed_coords(:,:), coords(:,:), sites(:)
         integer(int32) :: n, g, x, y, i
 
         ! Get number of sites on path
         n = size(vertex_coordinates, dim=2)
 
         ! Allocate site coordiante and index arrays
-        allocate(translated_coords(2, n), coords(2, n), sites(n))
+        allocate(transformed_coords(2, n), coords(2, n), sites(n))
 
         ! Calculate all symmetry transformations and translations of the loop defined by vertex_coordinates
-        do concurrent (x = 0:LS-1, y = 0:LS-1, g = 1:8)
-            ! Translate operator by given amount
-            translated_coords(1, :) = periodic(vertex_coordinates(1, :) + x)
-            translated_coords(2, :) = periodic(vertex_coordinates(2, :) + y)
+        do g = 1, 8
+            call transform_loop_vertices(vertex_coordinates, g, transformed_coords)
 
-            ! Select correct symmetry transformation
-            select case (g)
-            case(1)
-                ! g=1 -> Id map
-                coords = translated_coords
-            case(2)
-                ! g=2 -> Rotation, 90 degrees anticlockwise = R
-                coords(1, :) = -translated_coords(2, :)
-                coords(2, :) = translated_coords(1, :)
-            case(3)
-                ! g=3 -> Rotation, 180 degrees anticlockwise = R2
-                coords = -translated_coords
-            case(4)
-                ! g=4 -> Rotation, 270 degrees anitclockwise = R3
-                coords(1, :) = translated_coords(2, :)
-                coords(2, :) = -translated_coords(1, :)
-            case(5)
-                ! g=5 -> Parity inversion (x -> - x) = P
-                coords(1, :) = -translated_coords(1, :)
-                coords(2, :) = translated_coords(2, :)
-            case(6)
-                ! g=6 -> PR
-                coords(1, :) = translated_coords(2, :)
-                coords(2, :) = translated_coords(1, :)
-            case(7)
-                ! g=7 -> PR2
-                coords(1, :) = translated_coords(1, :)
-                coords(2, :) = -translated_coords(2, :)
-            case(8)
-                ! g=8 -> PR3
-                coords(1, :) = -translated_coords(2, :)
-                coords(2, :) = -translated_coords(1, :)
-            end select
+            do y = 0, LS-1
+                do x = 0, LS-1
+                    ! Calculate propagator
+                    if (calculate_loop(g)) then
+                        ! Translate the transformed path, wrapping coordinates into [1, LS].
+                        coords(1, :) = periodic(transformed_coords(1, :) + x)
+                        coords(2, :) = periodic(transformed_coords(2, :) + y)
 
-            ! Calculate propagator
-            if (calculate_loop(g)) then
-                ! Ensure coordinates lie in the range [1, LS]
-                coords = periodic(coords)
+                        ! Convert vertex coordinates to site indices
+                        do i = 1, n
+                            sites(i) = site_index(coords(:, i))
+                        enddo
 
-                ! Convert vertex coordinates to site indices
-                do i = 1, n
-                    sites(i) = site_index(coords(:, i))
+                        ! Initialise matrix as propagator from last site to first site
+                        loop_matrix = cmplx(propagator_matrix(:, :, sites(n), sites(1)), kind=real64)
+
+                        ! Multiply matrices in path-order around the loop
+                        do i = 1, n-1
+                            loop_matrix = matmul(loop_matrix, propagator_matrix(:, :, sites(i), sites(i+1)))
+                        enddo
+
+                        ! Trace over total propagator matrix to define operator phi[n](x, g)
+                        phi(x+1, y+1, g) = trace(loop_matrix)
+                    else
+                        ! Set loop to zero as it will not be used
+                        phi(x+1, y+1, g) = 0.0_real64
+                    endif
                 enddo
-
-                ! Initialise matrix as propagator from last site to first site
-                loop_matrix = cmplx(propagator_matrix(:, :, sites(n), sites(1)), kind=real64)
-
-                ! Multiply matrices in path-order around the loop
-                do i = 1, n-1
-                    loop_matrix = matmul(loop_matrix, propagator_matrix(:, :, sites(i), sites(i+1)))
-                enddo
-
-                ! Trace over total propagator matrix to define operator phi[n](x, g)
-                phi(x, y, g) = trace(loop_matrix)
-            else
-                ! Set loop to zero as it will not be used
-                phi(x, y, g) = 0.0_real64
-            endif
+            enddo
         enddo
     end function
 
@@ -205,6 +210,138 @@ module D4_loops
     !    operator basis for a given state, as degenerate loops will lead to a singular correlation matrix.
     !
     ! ------------------------------------------------------------------------------------------------------- !
+
+    ! Classify the eight transformed vertex paths up to a single periodic translation
+    ! and a cyclic change of starting vertex. By default, paths traversed in reverse
+    ! are also treated as equivalent; pass allow_reversal=.false. to retain orientation.
+    ! Reversal is a geometric equivalence: equality of complex loop values additionally
+    ! depends on the propagator and observable. No propagator or setup_loops is needed.
+    ! A translating match gives equal zero-momentum sums; nonzero momentum may add a phase.
+    ! equivalent_index(g) is zero for a new class, otherwise the first earlier matching g.
+    subroutine path_intraloop_degeneracy(vertex_coordinates, equivalent_index, allow_reversal)
+        implicit none
+        integer(int32), intent(in) :: vertex_coordinates(:,:)
+        integer(int32), intent(out) :: equivalent_index(8)
+        logical, intent(in), optional :: allow_reversal
+
+        integer(int32) :: n, g, previous
+        integer(int32) :: paths(2, size(vertex_coordinates,2), 8)
+        logical :: reverse_paths
+
+        n = size(vertex_coordinates, 2)
+        if (size(vertex_coordinates, 1) /= 2 .or. n < 1) &
+            error stop 'path_intraloop_degeneracy: expected a nonempty 2-by-n vertex array'
+        if (LS <= 0) error stop 'path_intraloop_degeneracy: lattice size must be positive'
+
+        reverse_paths = .true.
+        if (present(allow_reversal)) reverse_paths = allow_reversal
+        do g = 1, 8
+            call transform_loop_vertices(modulo(vertex_coordinates, LS), g, paths(:,:,g))
+            paths(:,:,g) = modulo(paths(:,:,g), LS)
+        enddo
+
+        equivalent_index = 0
+        do g = 2, 8
+            do previous = 1, g-1
+                if (translated_paths_match(paths(:,:,g), paths(:,:,previous), reverse_paths)) then
+                    equivalent_index(g) = previous
+                    exit
+                endif
+            enddo
+        enddo
+    end subroutine path_intraloop_degeneracy
+
+    ! Compare already-wrapped paths under one translation and a cyclic change
+    ! of starting vertex, optionally allowing the opposite traversal direction.
+    logical function translated_paths_match(path_a, path_b, allow_reversal) result(matches)
+        implicit none
+        integer(int32), intent(in) :: path_a(:,:), path_b(:,:)
+        logical, intent(in) :: allow_reversal
+        integer(int32) :: n, start, direction, first_direction, i, j
+
+        matches = .false.
+        n = size(path_a, 2)
+        if (n /= size(path_b, 2)) return
+        first_direction = 1
+        if (allow_reversal) first_direction = -1
+        do direction = first_direction, 1, 2
+            do start = 1, n
+                matches = .true.
+                do i = 1, n
+                    j = 1 + modulo(start-1 + direction*(i-1), n)
+                    if (any(modulo(path_a(:,i) - path_a(:,1), LS) /= &
+                            modulo(path_b(:,j) - path_b(:,start), LS))) then
+                        matches = .false.
+                        exit
+                    endif
+                enddo
+                if (matches) return
+            enddo
+        enddo
+    end function translated_paths_match
+
+    ! Find distinct D4 orbits of vertex paths. vertex_coordinates has shape
+    ! (2, max_vertices, number_of_loops). For mixed path lengths, num_vertices
+    ! supplies the number of vertices used in each loop; remaining entries are
+    ! ignored. Without it, every loop uses max_vertices vertices.
+    !
+    ! An already-false distinct_loops entry stays false and is not used as a
+    ! reference. A later match is marked false against an earlier distinct loop.
+    ! A match allows a D4 transformation, one periodic translation and cyclic
+    ! starting-point changes. Reversal is allowed by default; set allow_reversal
+    ! false for oriented paths. Reversal is geometric and need not imply equality
+    ! of complex loop values for an arbitrary propagator. Translation describes
+    ! equivalence of zero-momentum sums; at nonzero momentum it can add a phase.
+    subroutine path_interloop_degeneracy(vertex_coordinates, distinct_loops, allow_reversal, num_vertices)
+        implicit none
+        integer(int32), intent(in) :: vertex_coordinates(:,:,:)
+        logical, intent(inout) :: distinct_loops(:)
+        logical, intent(in), optional :: allow_reversal
+        integer(int32), intent(in), optional :: num_vertices(:)
+
+        integer(int32) :: nloops, max_vertices, j, i, g, n
+        integer(int32) :: counts(size(vertex_coordinates,3))
+        integer(int32) :: paths(2, size(vertex_coordinates,2), 8)
+        logical :: reverse_paths
+
+        nloops = size(vertex_coordinates, 3)
+        max_vertices = size(vertex_coordinates, 2)
+        if (size(vertex_coordinates, 1) /= 2 .or. size(distinct_loops) /= nloops) &
+            error stop 'path_interloop_degeneracy: incompatible array shapes'
+        if (LS <= 0) error stop 'path_interloop_degeneracy: lattice size must be positive'
+
+        counts = max_vertices
+        if (present(num_vertices)) then
+            if (size(num_vertices) /= nloops) &
+                error stop 'path_interloop_degeneracy: incompatible vertex counts'
+            counts = num_vertices
+        endif
+        if (any(counts < 1) .or. any(counts > max_vertices)) &
+            error stop 'path_interloop_degeneracy: invalid vertex count'
+        reverse_paths = .true.
+        if (present(allow_reversal)) reverse_paths = allow_reversal
+
+        do j = 2, nloops
+            if (.not. distinct_loops(j)) cycle
+            n = counts(j)
+            do g = 1, 8
+                call transform_loop_vertices(modulo(vertex_coordinates(:,1:n,j), LS), g, paths(:,1:n,g))
+                paths(:,1:n,g) = modulo(paths(:,1:n,g), LS)
+            enddo
+            do i = 1, j-1
+                if (.not. distinct_loops(i)) cycle
+                if (counts(i) /= n) cycle
+                do g = 1, 8
+                    if (translated_paths_match(paths(:,1:n,g), &
+                            modulo(vertex_coordinates(:,1:n,i), LS), reverse_paths)) then
+                        distinct_loops(j) = .false.
+                        exit
+                    endif
+                enddo
+                if (.not. distinct_loops(j)) exit
+            enddo
+        enddo
+    end subroutine path_interloop_degeneracy
 
     ! Determine which sets of loops are degenerate with each other
     ! phi(g) = \sum_{x,y} loop_propagator(x,y,g) 
@@ -275,6 +412,7 @@ module D4_loops
                         if (is_close(phi(g, loop), phi(g_prime, loop))) then
                             ! In this case, phi(g') is equal to phi(g) (g is equivalent to g' for this loop), so equivalent_index(g) = g'
                             equivalent_index(g, i) = g_prime
+                            exit
                         endif
                     enddo
                 enddo
