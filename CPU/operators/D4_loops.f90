@@ -252,43 +252,111 @@ module D4_loops
         class(loop_length), intent(inout) :: loops
         integer(int32), intent(out) :: ierr
 
+        integer :: unit, close_status, int_units, logical_units
+        integer(int32) :: file_ls, nvertices, nloops, i, g, n, ndistinct
+        integer(int64) :: file_units, header_units, per_loop_units, remaining_units
+        integer(int32), allocatable :: coordinates(:,:,:), mapping(:), equivalent(:,:)
+        logical, allocatable :: distinct(:)
         character(len=255) :: msg
 
-        ! Open file
-        open(10, file="loop_info_" // trim(loops%identifier) // ".dat", form='unformatted', access='stream', &
+        ! Read into temporary arrays so a failed load leaves the object unchanged.
+        open(newunit=unit, file="loop_info_" // trim(loops%identifier) // ".dat", &
+        form='unformatted', access='stream', &
         status='old', action='read', iostat=ierr, iomsg=msg)
         if (ierr /= 0) then
             write(*, '(a, 4x, a)') "[Error][load_loop_info]", msg
             return
         endif
 
-        ! Read parameters from file
-        read(10) loops%number_of_vertices
-        read(10) loops%number_of_loops
+        inquire(unit=unit, size=file_units, iostat=ierr, iomsg=msg)
+        if (ierr /= 0) goto 900
+        read(unit, iostat=ierr, iomsg=msg) file_ls
+        if (ierr /= 0) goto 900
+        if (file_ls /= LS) then
+            ierr = 1
+            write(msg, '(a,i0,a,i0)') 'Lattice size in file is ', file_ls, ', expected ', LS
+            goto 900
+        endif
+        read(unit, iostat=ierr, iomsg=msg) nvertices
+        if (ierr /= 0) goto 900
+        read(unit, iostat=ierr, iomsg=msg) nloops
+        if (ierr /= 0) goto 900
+        if (nvertices < 0 .or. nloops < 0 .or. (nloops > 0 .and. nvertices == 0)) then
+            ierr = 1
+            msg = 'Invalid vertex or loop count in file'
+            goto 900
+        endif
 
-        ! Allocate arrays
-        if (allocated(loops%vertex_coordinates)) deallocate(loops%vertex_coordinates)
-        if (allocated(loops%distinct_loops)) deallocate(loops%distinct_loops)
-        if (allocated(loops%distinct_loop_index)) deallocate(loops%distinct_loop_index)
-        if (allocated(loops%equivalent_index)) deallocate(loops%equivalent_index)
-        allocate(loops%vertex_coordinates(2, loops%number_of_vertices, loops%number_of_loops), &
-        loops%distinct_loops(loops%number_of_loops))
+        ! Bound dimensions by the stream size before allocating. IOLENGTH and
+        ! SIZE use file storage units, so this matches the existing file format.
+        inquire(iolength=int_units) nvertices
+        inquire(iolength=logical_units) .false.
+        header_units = 3_int64 * int_units
+        per_loop_units = 2_int64 * int_units * int(nvertices, int64) + logical_units
+        if (file_units < header_units) then
+            ierr = 1
+            msg = 'Invalid loop information file size'
+            goto 900
+        endif
+        if (int(nloops, int64) > (file_units - header_units) / per_loop_units) then
+            ierr = 1
+            msg = 'Loop dimensions exceed the data in the file'
+            goto 900
+        endif
 
-        ! Read vertex_coordinates
-        read(10) loops%vertex_coordinates
+        allocate(coordinates(2, nvertices, nloops), distinct(nloops), mapping(nloops), &
+                 stat=ierr, errmsg=msg)
+        if (ierr /= 0) goto 900
+        read(unit, iostat=ierr, iomsg=msg) coordinates
+        if (ierr /= 0) goto 900
+        read(unit, iostat=ierr, iomsg=msg) distinct
+        if (ierr /= 0) goto 900
 
-        ! Read distinct_loops
-        read(10) loops%distinct_loops
+        ndistinct = count(distinct)
+        remaining_units = file_units - header_units - int(nloops, int64) * per_loop_units
+        if (remaining_units /= 8_int64 * int_units * int(ndistinct, int64)) then
+            ierr = 1
+            msg = 'Invalid or incomplete equivalence data in file'
+            goto 900
+        endif
+        allocate(equivalent(8, ndistinct), stat=ierr, errmsg=msg)
+        if (ierr /= 0) goto 900
+        read(unit, iostat=ierr, iomsg=msg) equivalent
+        if (ierr /= 0) goto 900
+        do g = 1, 8
+            if (any(equivalent(g,:) < 0) .or. any(equivalent(g,:) >= g)) then
+                ierr = 1
+                msg = 'Invalid equivalence index in file'
+                goto 900
+            endif
+        enddo
 
-        ! Define distinct_loop_index from these data and allocate equivalent_index
-        call loops%reset_loop_classification()
+        mapping = 0
+        n = 0
+        do i = 1, nloops
+            if (distinct(i)) then
+                n = n + 1
+                mapping(i) = n
+            endif
+        enddo
+        close(unit, iostat=ierr, iomsg=msg)
+        if (ierr /= 0) then
+            write(*, '(a, 4x, a)') '[Error][load_loop_info]', trim(msg)
+            return
+        endif
 
-        ! Read equivalent_index
-        read(10) loops%equivalent_index
+        loops%number_of_vertices = nvertices
+        loops%number_of_loops = nloops
+        call move_alloc(coordinates, loops%vertex_coordinates)
+        call move_alloc(distinct, loops%distinct_loops)
+        call move_alloc(mapping, loops%distinct_loop_index)
+        call move_alloc(equivalent, loops%equivalent_index)
+        return
 
-        ! Close file
-        close(10)
-    end subroutine
+900     continue
+        write(*, '(a, 4x, a)') '[Error][load_loop_info]', trim(msg)
+        close(unit, iostat=close_status)
+    end subroutine load_loop_info
 
     subroutine save_loop_info(loops)
         implicit none
@@ -322,7 +390,8 @@ module D4_loops
             return
         endif
 
-        ! Read parameters from file
+        ! Write parameters to file
+        write(10) LS
         write(10) loops%number_of_vertices
         write(10) loops%number_of_loops
 
@@ -425,6 +494,10 @@ module D4_loops
                         write(*, '(a, 4x, a)') "[Error][init_loop]", &
                         "Could not load loop info, no vertex_coords supplied"
                     endif
+                else
+                    write(*, '(a, 4x, a)') "[Error][init_loop]", &
+                    "vertex_coords must be supplied if init_loop=false"
+                    error stop
                 endif
             else
                 write(*, '(a, 4x, a)') "[Error][init_loop]", &
