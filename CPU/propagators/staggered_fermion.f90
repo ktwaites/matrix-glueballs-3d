@@ -1,6 +1,6 @@
 module staggered_fermion_matrix
     use matrix_glueball_3d_parameters
-    use linalg, only: hermc, solve_linear_system, trace
+    use linalg, only: hermc, trace
     use lattice
 
     implicit none
@@ -278,26 +278,27 @@ module staggered_fermion_matrix
 
         complex(real32), dimension(NCOL, NCOL, SLICE_SUBSET_VOLUME) :: Kv
 
-        complex(real32), dimension(NCOL, NCOL, 8) :: Kv_site
-        integer(int32) :: i, j, comp
+        integer(int32) :: i, j, comp, row, rhs, colour
+        complex(real32) :: value
+        real(real32) :: diagonal
 
-        ! Iterate through components of resulting vector Kv
+        diagonal = 4.0_real32 + mass**2
+        ! Accumulate each contribution, including coincident neighbours on
+        ! small periodic lattices. Colour is the contiguous index.
         do i = 1, SLICE_SUBSET_VOLUME
-            ! Iterate through 8 non-zero components in row of K
+            Kv(:,:,i) = diagonal*v(:,:,i)
             do comp = 1, 8
-                ! Calculate component of v to be added
                 j = sub_neighbours(comp,i,sublattice)
-
-                ! Add relevant component to Kv_site
-                Kv_site(:,:,comp) = matmul(K(:,:,comp,i,sublattice), v(:,:,j))
+                do rhs = 1, NCOL
+                    do colour = 1, NCOL
+                        value = v(colour,rhs,j)
+                        do row = 1, NCOL
+                            Kv(row,rhs,i) = Kv(row,rhs,i) + K(row,colour,comp,i,sublattice)*value
+                        enddo
+                    enddo
+                enddo
             enddo
-
-            ! Add to Kv
-            Kv(:,:,i) = sum(Kv_site, dim=3)
         enddo
-
-        ! Add diagonal term
-        Kv = Kv + (4.0 + mass**2)*v
     end function
 
 
@@ -309,12 +310,34 @@ module staggered_fermion_matrix
         complex(real32), dimension(NCOL, NCOL, SLICE_SUBSET_VOLUME), intent(in) :: v, w
         complex(real32), dimension(NCOL, NCOL) :: vTw
 
-        integer(int32) :: i
+        integer(int32) :: i, row, col, colour
 
         vTw = cmplx(0.0,0.0)
         do i = 1, SLICE_SUBSET_VOLUME
-            vTw = vTw + matmul(hermc(v(:,:,i)), w(:,:,i))
+            do col = 1, NCOL
+                do row = 1, NCOL
+                    do colour = 1, NCOL
+                        vTw(row,col) = vTw(row,col) + conjg(v(colour,row,i))*w(colour,col,i)
+                    enddo
+                enddo
+            enddo
         enddo
+    end function
+
+    ! LAPACK overwrites its inputs. Local copies avoid heap allocation for
+    ! these small systems in every block CG iteration.
+    function solve_block_system(a, b) result(x)
+        complex(real32), intent(in) :: a(NCOL,NCOL), b(NCOL,NCOL)
+        complex(real32) :: x(NCOL,NCOL), work(NCOL,NCOL)
+        integer :: pivots(NCOL), info
+
+        work = a
+        x = b
+        call cgesv(NCOL, NCOL, work, NCOL, pivots, x, NCOL, info)
+        if (info /= 0) then
+            write(*,'(a,i0)') '[Error][solve_block_system] CGESV failed, INFO = ', info
+            error stop
+        endif
     end function
 
 
@@ -322,12 +345,13 @@ module staggered_fermion_matrix
 
     ! Use block Conjugate Gradient to solve for one column of the inverse of K_o or K_e, starting from an
     ! initial guess x_0
-    subroutine solve_BCG(K, x, column, mass, epsilon, sublattice, iterations_completed)
+    subroutine solve_BCG(K, x, column, mass, epsilon, sublattice, iterations_completed, zero_initial_guess)
         implicit none
         complex(real32), dimension(NCOL, NCOL, 8, SLICE_SUBSET_VOLUME, 2), intent(in) :: K
-        complex(real32), dimension(NCOL, NCOL, SLICE_SUBSET_VOLUME), intent(out) :: x
+        complex(real32), dimension(NCOL, NCOL, SLICE_SUBSET_VOLUME), intent(inout) :: x
         integer(int32), intent(in) :: column, sublattice
         integer(int32), intent(out), optional :: iterations_completed
+        logical, intent(in), optional :: zero_initial_guess
         real(real32), intent(in) :: mass, epsilon
 
         complex(real32), dimension(NCOL,NCOL,SLICE_SUBSET_VOLUME) :: direction, residual, Kd
@@ -337,7 +361,16 @@ module staggered_fermion_matrix
         integer(int32) :: iteration, colour, i
 
         ! Initialize vectors to d = r = b-K_s*x, where b is the col'th unit vector
-        residual = -K_vector_product(K, x, mass, sublattice)
+        if (present(zero_initial_guess)) then
+            if (zero_initial_guess) then
+                x = cmplx(0.0_real32, 0.0_real32, kind=real32)
+                residual = cmplx(0.0_real32, 0.0_real32, kind=real32)
+            else
+                residual = -K_vector_product(K, x, mass, sublattice)
+            endif
+        else
+            residual = -K_vector_product(K, x, mass, sublattice)
+        endif
         
         ! Set r = b-Ax
         do colour = 1, NCOL
@@ -385,7 +418,7 @@ module staggered_fermion_matrix
             Kd = K_vector_product(K, direction, mass, sublattice)
 
             ! Find alpha (factor by which to update x along diretion d)
-            alpha_BCG = solve_linear_system(block_dot_product(direction, Kd), delta_new)
+            alpha_BCG = solve_block_system(block_dot_product(direction, Kd), delta_new)
 
             ! Update x
             do i = 1, SLICE_SUBSET_VOLUME
@@ -417,7 +450,7 @@ module staggered_fermion_matrix
                 delta_new = block_dot_product(residual, residual)
 
                 ! Find beta (factor by which to update direction vector)
-                beta_BCG = solve_linear_system(delta_old, delta_new)
+                beta_BCG = solve_block_system(delta_old, delta_new)
 
                 ! Update direcion vector
                 do i = 1, SLICE_SUBSET_VOLUME
@@ -437,11 +470,14 @@ module staggered_fermion_matrix
 
         integer(int32) :: column
 
-        ! Solve for each column of the inverse sequentially
+        ! Each column has independent CG workspace and output.
+        !$omp parallel do default(shared) private(column) schedule(static)
         do column = 1, SLICE_SUBSET_VOLUME            
             ! Use conjugate gradient to solve for the next column of A_inv
-            call solve_BCG(K, K_s_inv(:,:,:,column), column, mass, epsilon, sublattice)
+            call solve_BCG(K, K_s_inv(:,:,:,column), column, mass, epsilon, sublattice, &
+                           zero_initial_guess=.true.)
         enddo
+        !$omp end parallel do
     end subroutine
 
 
@@ -539,15 +575,13 @@ module staggered_fermion_matrix
         M_dagger = define_M_dagger(links)
         K = define_K(links)
 
-        ! Initialise all vectors to 0
-        K_o_inv = cmplx(0.0,0.0)
-        K_e_inv = cmplx(0.0,0.0)
-
-        ! Invert odd and even blocks of K seperately
+        ! Columns and parity blocks are independent.
+        !$omp parallel do default(shared) private(column) schedule(static)
         do column = 1, SLICE_SUBSET_VOLUME
-            call solve_BCG(K, K_o_inv(:,:,:,column), column, mass, epsilon, 1)
-            call solve_BCG(K, K_e_inv(:,:,:,column), column, mass, epsilon, 2)
+            call solve_BCG(K, K_o_inv(:,:,:,column), column, mass, epsilon, 1, zero_initial_guess=.true.)
+            call solve_BCG(K, K_e_inv(:,:,:,column), column, mass, epsilon, 2, zero_initial_guess=.true.)
         enddo
+        !$omp end parallel do
 
         ! Construct M_inv
         M_inv = construct_M_inv(M_dagger, K_o_inv, K_e_inv, mass)
