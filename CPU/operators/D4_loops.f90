@@ -281,9 +281,8 @@ module D4_loops
     end function translated_paths_match
 
     ! Find distinct D4 orbits of vertex paths. vertex_coordinates has shape
-    ! (2, max_vertices, number_of_loops). For mixed path lengths, num_vertices
-    ! supplies the number of vertices used in each loop; remaining entries are
-    ! ignored. Without it, every loop uses max_vertices vertices.
+    ! (2, number_of_vertices, number_of_loops). Every path uses the full vertex
+    ! dimension; compare paths with different vertex counts in separate calls.
     !
     ! An already-false distinct_loops entry stays false and is not used as a
     ! reference. A later match is marked false against an earlier distinct loop.
@@ -292,48 +291,37 @@ module D4_loops
     ! false for oriented paths. Reversal is geometric and need not imply equality
     ! of complex loop values for an arbitrary propagator. Translation describes
     ! equivalence of zero-momentum sums; at nonzero momentum it can add a phase.
-    subroutine path_interloop_degeneracy(vertex_coordinates, distinct_loops, allow_reversal, num_vertices)
+    subroutine path_interloop_degeneracy(vertex_coordinates, distinct_loops, allow_reversal)
         implicit none
         integer(int32), intent(in) :: vertex_coordinates(:,:,:)
         logical, intent(inout) :: distinct_loops(:)
         logical, intent(in), optional :: allow_reversal
-        integer(int32), intent(in), optional :: num_vertices(:)
-
-        integer(int32) :: nloops, max_vertices, j, i, g, n
-        integer(int32) :: counts(size(vertex_coordinates,3))
+        integer(int32) :: nloops, n, j, i, g
         integer(int32) :: paths(2, size(vertex_coordinates,2), 8)
         logical :: reverse_paths
 
         nloops = size(vertex_coordinates, 3)
-        max_vertices = size(vertex_coordinates, 2)
+        n = size(vertex_coordinates, 2)
         if (size(vertex_coordinates, 1) /= 2 .or. size(distinct_loops) /= nloops) &
             error stop 'path_interloop_degeneracy: incompatible array shapes'
         if (LS <= 0) error stop 'path_interloop_degeneracy: lattice size must be positive'
 
-        counts = max_vertices
-        if (present(num_vertices)) then
-            if (size(num_vertices) /= nloops) &
-                error stop 'path_interloop_degeneracy: incompatible vertex counts'
-            counts = num_vertices
-        endif
-        if (any(counts < 1) .or. any(counts > max_vertices)) &
-            error stop 'path_interloop_degeneracy: invalid vertex count'
+        if (nloops > 0 .and. n < 1) &
+            error stop 'path_interloop_degeneracy: paths must have at least one vertex'
         reverse_paths = .true.
         if (present(allow_reversal)) reverse_paths = allow_reversal
 
         do j = 2, nloops
             if (.not. distinct_loops(j)) cycle
-            n = counts(j)
             do g = 1, 8
-                call transform_loop_vertices(modulo(vertex_coordinates(:,1:n,j), LS), g, paths(:,1:n,g))
-                paths(:,1:n,g) = modulo(paths(:,1:n,g), LS)
+                call transform_loop_vertices(modulo(vertex_coordinates(:,:,j), LS), g, paths(:,:,g))
+                paths(:,:,g) = modulo(paths(:,:,g), LS)
             enddo
             do i = 1, j-1
                 if (.not. distinct_loops(i)) cycle
-                if (counts(i) /= n) cycle
                 do g = 1, 8
-                    if (translated_paths_match(paths(:,1:n,g), &
-                            modulo(vertex_coordinates(:,1:n,i), LS), reverse_paths)) then
+                    if (translated_paths_match(paths(:,:,g), &
+                            modulo(vertex_coordinates(:,:,i), LS), reverse_paths)) then
                         distinct_loops(j) = .false.
                         exit
                     endif
@@ -409,7 +397,7 @@ module D4_loops
                 ! Check all transformations against all previous transformations for equivalence
                 do g = 1, 8
                     do g_prime = 1, g-1
-                        if (is_close(phi(g, loop), phi(g_prime, loop))) then
+                        if (is_close(abs(phi(g, loop)), abs(phi(g_prime, loop)))) then
                             ! In this case, phi(g') is equal to phi(g) (g is equivalent to g' for this loop), so equivalent_index(g) = g'
                             equivalent_index(g, i) = g_prime
                             exit
