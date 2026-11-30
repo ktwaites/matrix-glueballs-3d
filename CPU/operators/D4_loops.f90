@@ -6,7 +6,7 @@ module D4_loops
     
     implicit none
 
-    private :: transform_loop_vertices, translated_paths_match, reset_loop_classification, loop_values_equal
+    private :: transform_loop_vertices, translated_paths_match, reset_loop_classification
 
     complex(real64), allocatable :: momentum_phase(:,:,:)
     integer(int32) :: multiply_D4_elements(8,8) = 0
@@ -14,24 +14,24 @@ module D4_loops
     type loop_length
         private
 
+        character(len=255) :: identifier ! Name of loop set
         integer(int32) :: number_of_vertices = 0 ! Number of vertices in loops
         integer(int32) :: number_of_loops = 0 ! Number of sets of loops of this length
         integer(int32), allocatable :: vertex_coordinates(:,:,:) ! Coordinates of vertices of loops
         logical, allocatable :: distinct_loops(:) ! Labels as to which sets of loops are degenerate with others
-        logical, allocatable :: enabled_loops(:) ! Loops selected at initialization
         integer(int32), allocatable :: distinct_loop_index(:) ! Provides mapping of indices from [1,...,<number of loops>] to [1,...,<number of distinct loops>]. This is used to access the correct element of equivalent_index.
         integer(int32), allocatable :: equivalent_index(:,:) ! Labels as to which transformations are degenerate in a set of symmetry transformations of a given loop
-        complex(real64), allocatable :: phi(:,:,:) ! Numerical values of all distinct loops, indexed by symmetry transformation and loop index, measured on a given field configuration
 
         contains
             procedure :: init=>init_loop
-
+            procedure :: load_loop_info
+            procedure :: save_loop_info
             procedure :: loop_propagator
 
             procedure :: path_intraloop_degeneracy
 
             procedure :: path_interloop_degeneracy
-
+            procedure :: reset_loop_classification
             procedure :: get_degeneracies
             procedure :: get_distinct_loops
             procedure :: get_distinct_loop_index
@@ -184,13 +184,15 @@ module D4_loops
         complex(real64) :: loop_matrix(NCOL, NCOL)
         integer(int32), allocatable :: transformed_coords(:,:), coords(:,:), sites(:)
         integer(int32) :: g, x, y, i
-        logical :: all_transforms
+        logical :: calculate_all_
 
         if (.not. allocated(loops%distinct_loops)) error stop 'loop_propagator: initialize loops first'
         if (loop_index < 1 .or. loop_index > loops%number_of_loops) &
             error stop 'loop_propagator: invalid loop index'
-        all_transforms = .false.
-        if (present(calculate_all)) all_transforms = calculate_all
+
+        ! Set default flag to calculate all symmetry transformations
+        calculate_all_ = .false.
+        if (present(calculate_all)) calculate_all_ = calculate_all
 
         ! Check if loop should be calculated, and output 0.0 if not
         if (.not. loops%distinct_loops(loop_index)) then
@@ -206,7 +208,7 @@ module D4_loops
         ! Calculate all symmetry transformations and translations of the loop defined by vertex_coordinates
         do g = 1, 8
             ! Ignore symmetry transfomations that are not needed
-            if (all_transforms .or. loops%equivalent_index(g, loops%distinct_loop_index(loop_index)) == 0) then
+            if (calculate_all_ .or. loops%equivalent_index(g, loops%distinct_loop_index(loop_index)) == 0) then
                 ! Transform loop by symmetry transformation indexed by g
                 call transform_loop_vertices(loops%vertex_coordinates(:, :, loop_index), g, transformed_coords)
 
@@ -245,45 +247,186 @@ module D4_loops
 
     ! --------------------------------------- Setup loops class member -------------------------------------- !
 
-    subroutine init_loop(loops, vertex_coords, distinct_loops)
+    subroutine load_loop_info(loops, ierr)
         implicit none
         class(loop_length), intent(inout) :: loops
-        integer(int32), intent(in) :: vertex_coords(:,:,:)
-        logical, intent(in), optional :: distinct_loops(:)
+        integer(int32), intent(out) :: ierr
 
-        ! Check vertex_coords gives valid coordinates in 2 dimensions
-        if (size(vertex_coords, dim=1) /= 2) then
-            write(*, '(a, 4x, a)') "[Error][init_loop]", &
-            "vertex_coords must give coordinates in 2 dimensions. First dimensions must have size 2."
+        character(len=255) :: msg
+
+        ! Open file
+        open(10, file="loop_info_" // trim(loops%identifier) // ".dat", form='unformatted', access='stream', &
+        status='old', action='read', iostat=ierr, iomsg=msg)
+        if (ierr /= 0) then
+            write(*, '(a, 4x, a)') "[Error][load_loop_info]", msg
+            return
+        endif
+
+        ! Read parameters from file
+        read(10) loops%number_of_vertices
+        read(10) loops%number_of_loops
+
+        ! Allocate arrays
+        if (allocated(loops%vertex_coordinates)) deallocate(loops%vertex_coordinates)
+        if (allocated(loops%distinct_loops)) deallocate(loops%distinct_loops)
+        if (allocated(loops%distinct_loop_index)) deallocate(loops%distinct_loop_index)
+        if (allocated(loops%equivalent_index)) deallocate(loops%equivalent_index)
+        allocate(loops%vertex_coordinates(2, loops%number_of_vertices, loops%number_of_loops), &
+        loops%distinct_loops(loops%number_of_loops))
+
+        ! Read vertex_coordinates
+        read(10) loops%vertex_coordinates
+
+        ! Read distinct_loops
+        read(10) loops%distinct_loops
+
+        ! Define distinct_loop_index from these data and allocate equivalent_index
+        call loops%reset_loop_classification()
+
+        ! Read equivalent_index
+        read(10) loops%equivalent_index
+
+        ! Close file
+        close(10)
+    end subroutine
+
+    subroutine save_loop_info(loops)
+        implicit none
+        class(loop_length), intent(inout) :: loops
+
+        integer(int32) :: ierr
+        character(len=255) :: msg
+
+        ! Check arrays are allocated
+        if (.not.allocated(loops%vertex_coordinates)) then
+            write(*, '(a, 4x, a)') "[Error][save_loop_info]", &
+            "vertex_coordinates must be allocated at save time"
+            error stop
+        endif
+        if (.not.allocated(loops%distinct_loops)) then
+            write(*, '(a, 4x, a)') "[Error][save_loop_info]", &
+            "distinct_loops must be allocated at save time"
+            error stop
+        endif
+        if (.not.allocated(loops%equivalent_index)) then
+            write(*, '(a, 4x, a)') "[Error][save_loop_info]", &
+            "equivalent_index must be allocated at save time"
             error stop
         endif
 
-        if (size(vertex_coords, 2) < 1 .and. size(vertex_coords, 3) > 0) &
-            error stop 'init_loop: paths must have at least one vertex'
-        if (present(distinct_loops)) then
-            if (size(distinct_loops) /= size(vertex_coords, 3)) &
-                error stop 'init_loop: incompatible distinct_loops size'
+        ! Open file
+        open(10, file="loop_info_" // trim(loops%identifier) // ".dat", form='unformatted', access='stream', &
+        status='replace', action='write', iostat=ierr, iomsg=msg)
+        if (ierr /= 0) then
+            write(*, '(a, 4x, a)') "[Error][load_loop_info]", msg
+            return
         endif
 
-        if (allocated(loops%vertex_coordinates)) deallocate(loops%vertex_coordinates)
-        if (allocated(loops%distinct_loops)) deallocate(loops%distinct_loops)
-        if (allocated(loops%enabled_loops)) deallocate(loops%enabled_loops)
-        if (allocated(loops%phi)) deallocate(loops%phi)
+        ! Read parameters from file
+        write(10) loops%number_of_vertices
+        write(10) loops%number_of_loops
 
-        ! Get number of vertices of loops and number of loop sets from vertex_coords
-        loops%number_of_vertices = size(vertex_coords, dim=2)
-        loops%number_of_loops = size(vertex_coords, dim=3)
+        ! Read vertex_coordinates
+        write(10) loops%vertex_coordinates
 
-        ! Set vertex coordinates of loops member
-        allocate(loops%vertex_coordinates(2, loops%number_of_vertices, loops%number_of_loops))
-        loops%vertex_coordinates = vertex_coords
+        ! Read distinct_loops
+        write(10) loops%distinct_loops
 
-        ! Allocate interloop degeneracy array
-        allocate(loops%distinct_loops(loops%number_of_loops), loops%enabled_loops(loops%number_of_loops))
-        loops%enabled_loops = .true.
-        if (present(distinct_loops)) loops%enabled_loops = distinct_loops
-        loops%distinct_loops = loops%enabled_loops
-        call reset_loop_classification(loops)
+        ! Read equivalent_index
+        write(10) loops%equivalent_index
+
+        ! Close file
+        close(10)
+    end subroutine
+
+    ! ierr = 0 -> loops successfully loaded from file
+    ! ierr /= 0 -> supplied vertex_coords used
+    subroutine init_loop(loops, loop_set_name, load_info, vertex_coords, ierr)
+        implicit none
+        class(loop_length), intent(inout) :: loops
+        character(len=*), intent(in) :: loop_set_name
+        logical, intent(in), optional :: load_info
+        integer(int32), intent(in), optional :: vertex_coords(:,:,:)
+        integer(int32), intent(out), optional :: ierr
+
+        ! Define loop set name
+        loops%identifier = loop_set_name
+
+        ! Check which inputs have been supplied
+        if (present(vertex_coords)) then
+            ! Attempt to load info from file, if unsuccessful use vertex_coords supplied
+            if (present(load_info)) then
+                ! Attempt to load info from file
+                if (present(ierr)) then
+                    call loops%load_loop_info(ierr)
+                else
+                    write(*, '(a, 4x, a)') "[Error][init_loop]", "ierr must be passed alognside load_info"
+                    error stop
+                endif
+
+                ! If successful, leave function
+                if (ierr == 0) then
+                    return
+                else
+                    write(*, '(a, 4x, a)') "[Warning][init_loop]", &
+                    "Could not load loop info, defaulting to vertex_coords supplied"
+                endif
+            endif
+
+            ! Check vertex_coords gives valid coordinates in 2 dimensions
+            if (size(vertex_coords, dim=1) /= 2) then
+                write(*, '(a, 4x, a)') "[Error][init_loop]", &
+                "vertex_coords must give coordinates in 2 dimensions. First dimensions must have size 2."
+                error stop
+            endif
+
+            if (size(vertex_coords, dim=2) < 1 .and. size(vertex_coords, dim=3) > 0) then
+                write(*, '(a, 4x, a)') "[Error][init_loop]", &
+                'paths must have at least one vertex'
+                error stop
+            endif
+
+            if (allocated(loops%vertex_coordinates)) deallocate(loops%vertex_coordinates)
+            if (allocated(loops%distinct_loops)) deallocate(loops%distinct_loops)
+
+            ! Get number of vertices of loops and number of loop sets from vertex_coords
+            loops%number_of_vertices = size(vertex_coords, dim=2)
+            loops%number_of_loops = size(vertex_coords, dim=3)
+
+            ! Set vertex coordinates of loops member
+            allocate(loops%vertex_coordinates(2, loops%number_of_vertices, loops%number_of_loops))
+            loops%vertex_coordinates = vertex_coords
+
+            ! Allocate interloop degeneracy array
+            allocate(loops%distinct_loops(loops%number_of_loops))
+            call reset_loop_classification(loops)
+
+            ! Save info code as 1 if supplied
+            if (present(ierr)) ierr = 1
+        else
+            ! Attempt to load info from file
+            if (present(load_info)) then
+                ! Attempt to load info from file
+                if (present(ierr)) then
+                    call loops%load_loop_info(ierr)
+                else
+                    write(*, '(a, 4x, a)') "[Error][init_loop]", "ierr must be passed alognside load_info"
+                    error stop
+                endif
+
+                ! If successful, leave function
+                if (ierr == 0) then
+                    return
+                else
+                    write(*, '(a, 4x, a)') "[Error][init_loop]", &
+                    "Could not load loop info, no vertex_coords supplied"
+                endif
+            else
+                write(*, '(a, 4x, a)') "[Error][init_loop]", &
+                "load_info or vertex_coords must be supplied"
+                error stop
+            endif
+        endif
     end subroutine
 
     ! Reset the compact map and compute all transformations until classified.
@@ -508,19 +651,6 @@ module D4_loops
         if (changed) call reset_loop_classification(loops)
     end subroutine path_interloop_degeneracy
 
-    ! Preserve the numerical comparison while handling equal zeros and opposite values.
-    pure logical function loop_values_equal(a, b) result(equal)
-        implicit none
-        complex(real64), intent(in) :: a, b
-        if (a == b) then
-            equal = .true.
-        elseif (abs(a + b) == 0.0_real64) then
-            equal = .false.
-        else
-            equal = is_close(a, b)
-        endif
-    end function loop_values_equal
-
     ! Determine which sets of loops are degenerate with each other
     ! phi(g) = \sum_{x,y} loop_propagator(x,y,g) 
     subroutine interloop_degeneracy(phi, distinct_loops)
@@ -546,7 +676,7 @@ module D4_loops
                     if (.not. distinct_loops(i)) cycle
                     ! Compute the logical matrix with elements g, g' as true if phi(g, i) = phi(gg', j) and false otherwise
                     do concurrent (g = 1:8, g_prime = 1:8)
-                        loop_equivilance_matrix(g, g_prime) = loop_values_equal(&
+                        loop_equivilance_matrix(g, g_prime) = is_close(&
                             phi(g, i), &
                             phi(multiply_D4_elements(g, g_prime), j)&
                         )
@@ -593,7 +723,7 @@ module D4_loops
                 ! Check all transformations against all previous transformations for equivalence
                 do g = 1, 8
                     do g_prime = 1, g-1
-                        if (loop_values_equal(phi(g, loop), phi(g_prime, loop))) then
+                        if (is_close(phi(g, loop), phi(g_prime, loop))) then
                             ! In this case, phi(g') is equal to phi(g) (g is equivalent to g' for this loop), so equivalent_index(g) = g'
                             equivalent_index(g, i) = g_prime
                             exit
@@ -616,7 +746,7 @@ module D4_loops
         integer(int32) :: i
 
         if (.not. allocated(loops%distinct_loops)) error stop 'get_degeneracies: initialize loops first'
-        loops%distinct_loops = loops%enabled_loops
+        loops%distinct_loops = .true.
         call reset_loop_classification(loops)
 
         ! Ignore any loops where any of the set of transformations are zero
