@@ -27,6 +27,7 @@ module D4_loops
             procedure :: load_loop_info
             procedure :: save_loop_info
             procedure :: loop_propagator
+            procedure :: loop_twisted_propagator
             procedure :: path_intraloop_degeneracy
             procedure :: path_interloop_degeneracy
             procedure :: reset_loop_classification
