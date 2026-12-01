@@ -539,7 +539,11 @@ module D4_loops
         implicit none
         class(loop_length), intent(in) :: loops
         logical, allocatable :: values(:)
-        if (.not. allocated(loops%distinct_loops)) error stop 'get_distinct_loops: initialize loops first'
+        if (.not. allocated(loops%distinct_loops)) then
+            write(*, '(a, 4x, a)') "[Error][get_distinct_loops]", &
+            'initialize loops first'
+            error stop
+        endif
         values = loops%distinct_loops
     end function get_distinct_loops
 
@@ -547,7 +551,11 @@ module D4_loops
         implicit none
         class(loop_length), intent(in) :: loops
         integer(int32), allocatable :: values(:)
-        if (.not. allocated(loops%distinct_loop_index)) error stop 'get_distinct_loop_index: initialize loops first'
+        if (.not. allocated(loops%distinct_loop_index)) then
+            write(*, '(a, 4x, a)') "[Error][get_distinct_loop_index]", &
+            'initialize loops first'
+            error stop
+        endif
         values = loops%distinct_loop_index
     end function get_distinct_loop_index
 
@@ -555,7 +563,11 @@ module D4_loops
         implicit none
         class(loop_length), intent(in) :: loops
         integer(int32), allocatable :: values(:,:)
-        if (.not. allocated(loops%equivalent_index)) error stop 'get_equivalent_index: initialize loops first'
+        if (.not. allocated(loops%equivalent_index)) then
+            write(*, '(a, 4x, a)') "[Error][get_equivalent_index]", &
+            'initialize loops first'
+            error stop
+        endif
         values = loops%equivalent_index
     end function get_equivalent_index
 
