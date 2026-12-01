@@ -1,6 +1,7 @@
 module staggered_fermion_matrix
     use matrix_glueball_3d_parameters
     use linalg, only: hermc, trace
+    use elementary_functions, only: exp_phase
     use lattice
 
     implicit none
@@ -279,7 +280,7 @@ module staggered_fermion_matrix
         complex(real32), dimension(NCOL, NCOL, SLICE_SUBSET_VOLUME) :: Kv
 
         integer(int32) :: i, j, comp, row, rhs, colour
-        complex(real32) :: value
+        complex(real32) :: vector_element
         real(real32) :: diagonal
 
         diagonal = 4.0_real32 + mass**2
@@ -291,9 +292,9 @@ module staggered_fermion_matrix
                 j = sub_neighbours(comp,i,sublattice)
                 do rhs = 1, NCOL
                     do colour = 1, NCOL
-                        value = v(colour,rhs,j)
+                        vector_element = v(colour,rhs,j)
                         do row = 1, NCOL
-                            Kv(row,rhs,i) = Kv(row,rhs,i) + K(row,colour,comp,i,sublattice)*value
+                            Kv(row,rhs,i) = Kv(row,rhs,i) + K(row,colour,comp,i,sublattice)*vector_element
                         enddo
                     enddo
                 enddo
@@ -581,5 +582,46 @@ module staggered_fermion_matrix
 
         ! Construct M_inv
         M_inv = construct_M_inv(M_dagger, K_o_inv, K_e_inv, mass)
+    end function
+
+    ! Get propagator matrices for all twisted configurations
+    function get_twisted_propagators(gauge_field_slice, mass, epsilon) result(propagators)
+        complex(real32), intent(in) :: gauge_field_slice(NCOL, NCOL, SLICE_VOLUME, 2)
+        real(real32), intent(in) :: mass, epsilon
+        complex(real32) :: propagators(NCOL, NCOL, SLICE_VOLUME, SLICE_VOLUME, 0:NCOL-1, 0:NCOL-1)
+
+        complex(real32) :: twisted_gauge_field(NCOL, NCOL, SLICE_VOLUME, 2), centre_element(2)
+        integer(int32) :: n_x, n_y, site, i
+
+        ! Twist configuration in all dimensions by all elements of the centre and calculate propagators on each twisted configuration
+        do n_y = 0, NCOL-1
+            do n_x = 0, NCOL-1
+                ! Reset twisted gauge field to original configuration
+                twisted_gauge_field = gauge_field_slice
+
+                ! Calculate elements of the centre
+                centre_element(1) = exp_phase(2.0_real32 * real(PI, kind=real32) * real(n_x, kind=real32) &
+                / real(NCOL, kind=real32))
+                centre_element(2) = exp_phase(2.0_real32 * real(PI, kind=real32) * real(n_y, kind=real32) &
+                / real(NCOL, kind=real32))
+
+                ! Apply centre transformation to twisted_gauge_field along fixed x = a/2
+                site = 1
+                do i = 1, LS
+                    twisted_gauge_field(:, :, site, 1) = centre_element(1) * twisted_gauge_field(:, :, site, 1)
+                    site = site + LS
+                enddo
+                
+                ! Apply centre transformation to twisted_gauge_field along fixed y = a/2
+                site = 1
+                do i = 1, LS
+                    twisted_gauge_field(:, :, site, 2) = centre_element(2) * twisted_gauge_field(:, :, site, 2)
+                    site = site + 1
+                enddo
+
+                ! Solve for propagator on this twisted configuration
+                propagators(:, :, :, :, n_x, n_y) = invert_matrix_vanilla(twisted_gauge_field, mass, epsilon)
+            enddo
+        enddo
     end function
 end module staggered_fermion_matrix
