@@ -17,6 +17,7 @@ module D4_loops
         character(len=255) :: identifier ! Name of loop set
         integer(int32) :: number_of_vertices = 0 ! Number of vertices in loops
         integer(int32) :: number_of_loops = 0 ! Number of sets of loops of this length
+        integer(int32) :: number_of_distinct_loops = 0 ! Number of distinct sets of loops of this length
         integer(int32), allocatable :: vertex_coordinates(:,:,:) ! Coordinates of vertices of loops
         logical, allocatable :: distinct_loops(:) ! Labels as to which sets of loops are degenerate with others
         integer(int32), allocatable :: distinct_loop_index(:) ! Provides mapping of indices from [1,...,<number of loops>] to [1,...,<number of distinct loops>]. This is used to access the correct element of equivalent_index.
@@ -621,12 +622,17 @@ module D4_loops
         class(loop_length), intent(inout) :: loops
         integer(int32) :: i, n
 
+        ! Allocate distinct_loop_index and equivalent_index
         if (allocated(loops%distinct_loop_index)) deallocate(loops%distinct_loop_index)
         if (allocated(loops%equivalent_index)) deallocate(loops%equivalent_index)
         allocate(loops%distinct_loop_index(loops%number_of_loops), &
-                 loops%equivalent_index(8, count(loops%distinct_loops)))
+        loops%equivalent_index(8, count(loops%distinct_loops)))
+
+        ! Reset distinct_loop_index and equivalent_index to 0
         loops%distinct_loop_index = 0
         loops%equivalent_index = 0
+
+        ! Populate distinct_loop_index based on distinct_loops flags
         n = 0
         do i = 1, loops%number_of_loops
             if (loops%distinct_loops(i)) then
@@ -634,8 +640,39 @@ module D4_loops
                 loops%distinct_loop_index(i) = n
             endif
         enddo
+
+        ! Set number_of_distinct_loops based on distinct_loops flags
+        loops%number_of_distinct_loops = count(loops%distinct_loops)
     end subroutine reset_loop_classification
 
+
+    ! --------------------------------- Get elements of loop_length object --------------------------------- !
+
+    ! Retrieve number of vertices
+    function get_number_of_vertices(loops) result(output)
+        implicit none
+        class(loop_length), intent(in) :: loops
+        integer(int32) :: output
+        output = loops%number_of_vertices
+    end function
+
+    ! Retrieve number of loops
+    function get_number_of_loops(loops) result(output)
+        implicit none
+        class(loop_length), intent(in) :: loops
+        integer(int32) :: output
+        output = loops%number_of_loops
+    end function
+
+    ! Retrieve number of distinct loops
+    function get_number_of_distinct_loops(loops) result(output)
+        implicit none
+        class(loop_length), intent(in) :: loops
+        integer(int32) :: output
+        output = loops%number_of_distinct_loops
+    end function
+
+    ! Retrieve distinct_loops
     function get_distinct_loops(loops) result(values)
         implicit none
         class(loop_length), intent(in) :: loops
@@ -648,6 +685,7 @@ module D4_loops
         values = loops%distinct_loops
     end function get_distinct_loops
 
+    ! Retrieve distinct_loop_index
     function get_distinct_loop_index(loops) result(values)
         implicit none
         class(loop_length), intent(in) :: loops
@@ -660,6 +698,7 @@ module D4_loops
         values = loops%distinct_loop_index
     end function get_distinct_loop_index
 
+    ! Retrieve equivalent_index
     function get_equivalent_index(loops) result(values)
         implicit none
         class(loop_length), intent(in) :: loops
