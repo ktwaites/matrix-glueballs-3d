@@ -32,6 +32,9 @@ module D4_loops
             procedure :: path_intraloop_degeneracy
             procedure :: path_interloop_degeneracy
             procedure :: reset_loop_classification
+            procedure :: get_number_of_vertices
+            procedure :: get_number_of_loops
+            procedure :: get_number_of_distinct_loops
             procedure :: get_degeneracies
             procedure :: get_distinct_loops
             procedure :: get_distinct_loop_index
