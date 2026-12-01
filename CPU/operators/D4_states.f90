@@ -12,11 +12,11 @@ module D4_states
         character(len=255) :: identifier ! String identifying the state, used when outputting vev and correlation matrix results
         integer(int32) :: number_of_distinct_loops ! Number of sets of distinct loops in given loop_length members given to state
         integer(int32) :: number_of_operators ! Number of operators projecting onto this state in the calculation
-        complex(real64) :: symmetry_coefficients(8) ! Coefficients multiplying loops that determinine the quantum numbers of each operator
+        integer(int32) :: symmetry_coefficients(8) ! Coefficients multiplying loops that determinine the quantum numbers of each operator
         integer(int32) :: winding(2) ! Winding coefficient of state
 
         ! Loops that contribute to the state and their info
-        complex(real64), allocatable :: loop_coefficients(:,:) ! Symmetry coefficients for each loop, taking into account the intraloop degeneracies
+        integer(int32), allocatable :: loop_coefficients(:,:) ! Symmetry coefficients for each loop, taking into account the intraloop degeneracies
         logical, allocatable :: loop_contributes(:,:) ! Flags for whether a given loop should be added to operators for this state
         logical, allocatable :: operator_contributes(:) ! Flags for whether a given set of loops can form an operator that projects onto this state
 
@@ -27,7 +27,7 @@ module D4_states
     end type
 
     ! Class containing variables and methods unique to q=0 glueballs
-    type, extends(D4_state) :: glueball_state
+    type, extends(D4_state) :: glueball_state_1d_irrep
         private
 
         ! Descriptor variables
@@ -35,9 +35,9 @@ module D4_states
         integer(int32) :: parity ! Parity quantum number
 
         contains
-            procedure :: get_sym_coeff=>get_D4_glueball_sym_coeff
-            procedure :: get_loop_coeff=>get_D4_glueball_loop_coeff
-            procedure :: init=>init_D4_glueball_state
+            procedure :: get_sym_coeff=>get_D4_glueball_1d_irrep_sym_coeff
+            procedure :: get_loop_coeff=>get_D4_glueball_1d_irrep_loop_coeff
+            procedure :: init=>init_D4_glueball_1d_irrep_state
     end type
 
     ! Class containing variables and methods unique to q=0 torelons
@@ -62,109 +62,44 @@ module D4_states
     !  * g=6 -> PR
     !  * g=7 -> PR2
     !  * g=8 -> PR3
-    subroutine get_D4_glueball_sym_coeff(glueball)
-        class(glueball_state), intent(inout) :: glueball
+    subroutine get_D4_glueball_1d_irrep_sym_coeff(glueball)
+        class(glueball_state_1d_irrep), intent(inout) :: glueball
 
         ! Define P=+ symmetry coefficients for each allowed spin
         select case (glueball%spin)
         case(0)
             select case (glueball%parity)
             case(1)
-                glueball%symmetry_coefficients = [&
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64) &
-                ]
+                glueball%symmetry_coefficients = [1, 1, 1, 1, 1, 1, 1, 1]
             case(-1)
-                glueball%symmetry_coefficients = [&
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64) &
-                ]
+                glueball%symmetry_coefficients = [1, 1, 1, 1, -1, -1, -1, -1]
             case default
-                write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_sym_coeff]", &
-                "Invalid parity:", glueball%parity
-                error stop
-            end select
-        case(1)
-            select case (glueball%parity)
-            case(1)
-                glueball%symmetry_coefficients = [&
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(0.0_real64, 1.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(0.0_real64, -1.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(0.0_real64, 1.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(0.0_real64, -1.0_real64, kind=real64) &
-                ]
-            case(-1)
-                glueball%symmetry_coefficients = [&
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(0.0_real64, 1.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(0.0_real64, -1.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(0.0_real64, -1.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(0.0_real64, 1.0_real64, kind=real64) &
-                ]
-            case default
-                write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_sym_coeff]", &
+                write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_1d_irrep_sym_coeff]", &
                 "Invalid parity:", glueball%parity
                 error stop
             end select
         case(2)
             select case (glueball%parity)
             case(1)
-                glueball%symmetry_coefficients = [&
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64) &
-                ]
+                glueball%symmetry_coefficients = [1, -1, 1, -1, 1, -1, 1, -1]
             case(-1)
-                glueball%symmetry_coefficients = [&
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(-1.0_real64, 0.0_real64, kind=real64), &
-                    cmplx(1.0_real64, 0.0_real64, kind=real64) &
-                ]
+                glueball%symmetry_coefficients = [1, -1, 1, -1, -1, 1, -1, 1]
             case default
-                write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_sym_coeff]", &
+                write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_1d_irrep_sym_coeff]", &
                 "Invalid parity:", glueball%parity
                 error stop
             end select
         case default
-            write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_sym_coeff]", &
+            write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_1d_irrep_sym_coeff]", &
             "Invalid spin:", glueball%spin
             error stop
         end select
     end subroutine
 
     ! Find symmetry coefficients for all distinct loops, taking into account their intraloop degeneracies
-    subroutine get_D4_glueball_loop_coeff(glueball, loop_members)
+    subroutine get_D4_glueball_1d_irrep_loop_coeff(glueball, loop_members)
         implicit none
-        class(glueball_state), intent(inout) :: glueball
+        class(glueball_state_1d_irrep), intent(inout) :: glueball
         class(loop_length), intent(in) :: loop_members(:)
 
         integer(int32) :: g, loop_index, operator_index, number_of_loop_types, loop_type, i, j
@@ -200,7 +135,7 @@ module D4_states
             if (equal_vertex_count) exit
         enddo
         if (equal_vertex_count) then
-            write(*, '(a, 4x, a)') "[Error][get_D4_glueball_loop_coeff]", &
+            write(*, '(a, 4x, a)') "[Error][get_D4_glueball_1d_irrep_loop_coeff]", &
             "Two instances of loop_length cannot have the same number of vertices"
             error stop
         endif
@@ -232,7 +167,7 @@ module D4_states
                     ! Update operator_index and check it has not gone out of bounds
                     operator_index = operator_index + 1
                     if (operator_index > glueball%number_of_distinct_loops) then
-                        write(*, '(a, 4x, a)') "[Error][get_D4_glueball_loop_coeff]", &
+                        write(*, '(a, 4x, a)') "[Error][get_D4_glueball_1d_irrep_loop_coeff]", &
                         "operator_index has gone out of bounds"
                     endif
 
@@ -241,7 +176,7 @@ module D4_states
                         distinct_loop_index(loop_index) < 1 &
                         .or. distinct_loop_index(loop_index) > number_of_distinct_loops(loop_type)&
                         ) then
-                        write(*, '(a, 4x, a)') "[Error][get_D4_glueball_loop_coeff]", &
+                        write(*, '(a, 4x, a)') "[Error][get_D4_glueball_1d_irrep_loop_coeff]", &
                         "distinct loop index must be in the range [1, <number of distinct loops>]"
                         error stop
                     endif
@@ -271,9 +206,9 @@ module D4_states
     end subroutine
 
     ! Initialise glueball state
-    subroutine init_D4_glueball_state(glueball, J, P, loop_members, my_rank)
+    subroutine init_D4_glueball_1d_irrep_state(glueball, J, P, loop_members, my_rank)
         implicit none
-        class(glueball_state), intent(inout) :: glueball
+        class(glueball_state_1d_irrep), intent(inout) :: glueball
         integer(int32), intent(in) :: J, P
         class(loop_length), intent(in) :: loop_members(:)
         integer(int32), intent(in), optional :: my_rank
@@ -283,13 +218,13 @@ module D4_states
         character(len=15) :: file_spin, file_parity
 
         ! Check given spin and parity are valid
-        if (J /= 0 .and. J /= 1 .and. J /= 2) then
-            write(*, '(a, 4x, a)') "[Error][init_D4_glueball_state]", &
-            "Glueball spin must be J = 0, 1, 2"
+        if (J /= 0 .and. J /= 2) then
+            write(*, '(a, 4x, a)') "[Error][init_D4_glueball_1d_irrep_state]", &
+            "Glueball spin for 1d irrep state must be J = 0, 2"
             error stop
         endif
         if (P /= 1 .and. P /= -1) then
-            write(*, '(a, 4x, a)') "[Error][init_D4_glueball_state]", &
+            write(*, '(a, 4x, a)') "[Error][init_D4_glueball_1d_irrep_state]", &
             "Glueball parity must be P = +1, -1"
             error stop
         endif
@@ -310,7 +245,7 @@ module D4_states
             if (equal_vertex_count) exit
         enddo
         if (equal_vertex_count) then
-            write(*, '(a, 4x, a)') "[Error][get_D4_glueball_loop_coeff]", &
+            write(*, '(a, 4x, a)') "[Error][get_D4_glueball_1d_irrep_loop_coeff]", &
             "Two instances of loop_length cannot have the same number of vertices"
             error stop
         endif
@@ -336,7 +271,7 @@ module D4_states
         case(-1)
             file_parity = 'M'
         case default
-            write(*, '(a, 4x, a)') "[Error][init_D4_glueball_state]", &
+            write(*, '(a, 4x, a)') "[Error][init_D4_glueball_1d_irrep_state]", &
             "Glueball parity must be P = +1, -1"
             error stop
         end select
@@ -351,7 +286,7 @@ module D4_states
         ! Allocate and assign loop_contributes array
         ! An element of loop_contributes is TRUE only if the loop contributes to the state, which is determined by if its coefficient is non-zero
         allocate(glueball%loop_contributes(8, glueball%number_of_distinct_loops))
-        glueball%loop_contributes = (abs(glueball%loop_coefficients) <= epsilon(1.0_real64))
+        glueball%loop_contributes = (glueball%loop_coefficients == 0)
 
         ! Allocate and assign operator_contributes array
         ! An element of operator_contributes is TRUE only if any of the symmetry transformations of the given loop contribute to the state
