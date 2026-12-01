@@ -27,9 +27,7 @@ module D4_loops
             procedure :: load_loop_info
             procedure :: save_loop_info
             procedure :: loop_propagator
-
             procedure :: path_intraloop_degeneracy
-
             procedure :: path_interloop_degeneracy
             procedure :: reset_loop_classification
             procedure :: get_degeneracies
@@ -247,6 +245,18 @@ module D4_loops
 
     ! --------------------------------------- Setup loops class member -------------------------------------- !
 
+    ! Print loading file error message and close file
+    subroutine print_load_error(file_unit, error_message, iostat)
+        implicit none
+        integer(int32), intent(in) :: file_unit
+        character(len=*), intent(in) :: error_message
+        integer(int32), intent(out) :: iostat
+
+        write(*, '(a, 4x, a)') '[Error][load_loop_info]', trim(error_message)
+        close(file_unit, iostat=iostat)
+    end subroutine
+
+    ! Load loop degeneracy info from file
     subroutine load_loop_info(loops, ierr)
         implicit none
         class(loop_length), intent(inout) :: loops
@@ -269,22 +279,22 @@ module D4_loops
         endif
 
         inquire(unit=unit, size=file_units, iostat=ierr, iomsg=msg)
-        if (ierr /= 0) goto 900
+        if (ierr /= 0) call print_load_error(unit, msg, close_status)
         read(unit, iostat=ierr, iomsg=msg) file_ls
-        if (ierr /= 0) goto 900
+        if (ierr /= 0) call print_load_error(unit, msg, close_status)
         if (file_ls /= LS) then
             ierr = 1
             write(msg, '(a,i0,a,i0)') 'Lattice size in file is ', file_ls, ', expected ', LS
-            goto 900
+            call print_load_error(unit, msg, close_status)
         endif
         read(unit, iostat=ierr, iomsg=msg) nvertices
-        if (ierr /= 0) goto 900
+        if (ierr /= 0) call print_load_error(unit, msg, close_status)
         read(unit, iostat=ierr, iomsg=msg) nloops
-        if (ierr /= 0) goto 900
+        if (ierr /= 0) call print_load_error(unit, msg, close_status)
         if (nvertices < 0 .or. nloops < 0 .or. (nloops > 0 .and. nvertices == 0)) then
             ierr = 1
             msg = 'Invalid vertex or loop count in file'
-            goto 900
+            call print_load_error(unit, msg, close_status)
         endif
 
         ! Bound dimensions by the stream size before allocating. IOLENGTH and
@@ -296,38 +306,38 @@ module D4_loops
         if (file_units < header_units) then
             ierr = 1
             msg = 'Invalid loop information file size'
-            goto 900
+            call print_load_error(unit, msg, close_status)
         endif
         if (int(nloops, int64) > (file_units - header_units) / per_loop_units) then
             ierr = 1
             msg = 'Loop dimensions exceed the data in the file'
-            goto 900
+            call print_load_error(unit, msg, close_status)
         endif
 
         allocate(coordinates(2, nvertices, nloops), distinct(nloops), mapping(nloops), &
                  stat=ierr, errmsg=msg)
-        if (ierr /= 0) goto 900
+        if (ierr /= 0) call print_load_error(unit, msg, close_status)
         read(unit, iostat=ierr, iomsg=msg) coordinates
-        if (ierr /= 0) goto 900
+        if (ierr /= 0) call print_load_error(unit, msg, close_status)
         read(unit, iostat=ierr, iomsg=msg) distinct
-        if (ierr /= 0) goto 900
+        if (ierr /= 0) call print_load_error(unit, msg, close_status)
 
         ndistinct = count(distinct)
         remaining_units = file_units - header_units - int(nloops, int64) * per_loop_units
         if (remaining_units /= 8_int64 * int_units * int(ndistinct, int64)) then
             ierr = 1
             msg = 'Invalid or incomplete equivalence data in file'
-            goto 900
+            call print_load_error(unit, msg, close_status)
         endif
         allocate(equivalent(8, ndistinct), stat=ierr, errmsg=msg)
-        if (ierr /= 0) goto 900
+        if (ierr /= 0) call print_load_error(unit, msg, close_status)
         read(unit, iostat=ierr, iomsg=msg) equivalent
-        if (ierr /= 0) goto 900
+        if (ierr /= 0) call print_load_error(unit, msg, close_status)
         do g = 1, 8
             if (any(equivalent(g,:) < 0) .or. any(equivalent(g,:) >= g)) then
                 ierr = 1
                 msg = 'Invalid equivalence index in file'
-                goto 900
+                call print_load_error(unit, msg, close_status)
             endif
         enddo
 
@@ -352,12 +362,9 @@ module D4_loops
         call move_alloc(mapping, loops%distinct_loop_index)
         call move_alloc(equivalent, loops%equivalent_index)
         return
-
-900     continue
-        write(*, '(a, 4x, a)') '[Error][load_loop_info]', trim(msg)
-        close(unit, iostat=close_status)
     end subroutine load_loop_info
 
+    ! Save loop degeneracy info to file
     subroutine save_loop_info(loops)
         implicit none
         class(loop_length), intent(inout) :: loops
