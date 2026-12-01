@@ -169,6 +169,32 @@ module D4_loops
         end select
     end subroutine transform_loop_vertices
 
+    ! Calculate trace of path-ordered product of matrix elements around a closed loop
+    function path_ordered_product(propagator_matrix, sites, number_of_vertices)
+        implicit none
+        complex(real32), intent(in) :: propagator_matrix(NCOL, NCOL, SLICE_VOLUME, SLICE_VOLUME)
+        integer(int32), intent(in) :: sites(number_of_vertices)
+        integer(int32), intent(in) :: number_of_vertices
+        complex(real64) :: path_ordered_product
+
+        complex(real64) :: loop_matrix(NCOL, NCOL)
+        integer(int32) :: vertex
+
+        ! Initialise matrix as propagator from last site to first site
+        loop_matrix = cmplx(propagator_matrix(:, :, sites(number_of_vertices), sites(1)), kind=real64)
+
+        ! Multiply matrices in path-order around the loop
+        do vertex = 1, number_of_vertices-1
+            loop_matrix = matmul(&
+                loop_matrix, &
+                cmplx(propagator_matrix(:, :, sites(vertex), sites(vertex + 1)), kind=real64)&
+            )
+        enddo
+
+        ! Trace over resulting propagator
+        path_ordered_product = trace(loop_matrix)
+    end function
+
     ! Calculate representative transformations, or all of them if calculate_all
     ! is true. Geometric equivalents can differ at fixed position or momentum.
     function loop_propagator(loops, loop_index, propagator_matrix, calculate_all) result(phi)
@@ -179,14 +205,20 @@ module D4_loops
         logical, intent(in), optional :: calculate_all
         complex(real64) :: phi(LS, LS, 8)
 
-        complex(real64) :: loop_matrix(NCOL, NCOL)
         integer(int32), allocatable :: transformed_coords(:,:), coords(:,:), sites(:)
         integer(int32) :: g, x, y, i
         logical :: calculate_all_
 
-        if (.not. allocated(loops%distinct_loops)) error stop 'loop_propagator: initialize loops first'
-        if (loop_index < 1 .or. loop_index > loops%number_of_loops) &
-            error stop 'loop_propagator: invalid loop index'
+        if (.not. allocated(loops%distinct_loops)) then
+            write(*, '(a, 4x, a)') "[Error][loop_propagator]", &
+            'initialize loops first'
+            error stop
+        endif
+        if (loop_index < 1 .or. loop_index > loops%number_of_loops) then
+            write(*, '(a, 4x, a)') "[Error][loop_propagator]", &
+            'invalid loop index'
+            error stop
+        endif
 
         ! Set default flag to calculate all symmetry transformations
         calculate_all_ = .false.
@@ -213,7 +245,6 @@ module D4_loops
                 ! Calculate all loops on lattice
                 do y = 1, LS
                     do x = 1, LS
-                        ! Calculate propagator
                         ! Translate the transformed path, wrapping coordinates into [1, LS].
                         coords(1, :) = periodic(transformed_coords(1, :) + x)
                         coords(2, :) = periodic(transformed_coords(2, :) + y)
@@ -223,21 +254,90 @@ module D4_loops
                             sites(i) = site_index(coords(:, i))
                         enddo
 
-                        ! Initialise matrix as propagator from last site to first site
-                        loop_matrix &
-                        = cmplx(propagator_matrix(:, :, sites(loops%number_of_vertices), sites(1)), kind=real64)
-
-                        ! Multiply matrices in path-order around the loop
-                        do i = 1, loops%number_of_vertices-1
-                            loop_matrix = matmul(loop_matrix, propagator_matrix(:, :, sites(i), sites(i+1)))
-                        enddo
-
-                        ! Trace over total propagator matrix to define operator phi[n](x, g)
-                        phi(x, y, g) = trace(loop_matrix)
+                        ! Trace over path-ordered product of matrix elements around loop to define operator phi[n](x, g)
+                        phi(x, y, g) = path_ordered_product(propagator_matrix, sites, loops%number_of_vertices)
                     enddo
                 enddo
             else
                 phi(:, :, g) = 0.0_real64
+            endif
+        enddo
+    end function
+
+    ! Calculate loop propagator on all twisted configurations
+    function loop_twisted_propagator(loops, loop_index, twisted_propagators, calculate_all) result(phi)
+        implicit none
+        class(loop_length), intent(inout) :: loops
+        integer(int32) :: loop_index
+        complex(real32) :: twisted_propagators(NCOL, NCOL, SLICE_VOLUME, SLICE_VOLUME, 0:NCOL-1, 0:NCOL-1)
+        logical, intent(in), optional :: calculate_all
+        complex(real64) :: phi(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
+
+        integer :: n_x, n_y
+        integer(int32), allocatable :: transformed_coords(:,:), coords(:,:), sites(:)
+        integer(int32) :: g, x, y, i
+        logical :: calculate_all_
+
+        if (.not. allocated(loops%distinct_loops)) then
+            write(*, '(a, 4x, a)') "[Error][loop_propagator]", &
+            'initialize loops first'
+            error stop
+        endif
+        if (loop_index < 1 .or. loop_index > loops%number_of_loops) then
+            write(*, '(a, 4x, a)') "[Error][loop_propagator]", &
+            'invalid loop index'
+            error stop
+        endif
+
+        ! Set default flag to calculate all symmetry transformations
+        calculate_all_ = .false.
+        if (present(calculate_all)) calculate_all_ = calculate_all
+
+        ! Check if loop should be calculated, and output 0.0 if not
+        if (.not. loops%distinct_loops(loop_index)) then
+            phi = 0.0_real64
+            return
+        endif
+
+        ! Allocate site coordiante and index arrays
+        allocate(transformed_coords(2, loops%number_of_vertices), &
+        coords(2, loops%number_of_vertices), &
+        sites(loops%number_of_vertices))
+
+        ! Calculate all symmetry transformations and translations of the loop defined by vertex_coordinates
+        do g = 1, 8
+            ! Ignore symmetry transfomations that are not needed
+            if (calculate_all_ .or. loops%equivalent_index(g, loops%distinct_loop_index(loop_index)) == 0) then
+                ! Transform loop by symmetry transformation indexed by g
+                call transform_loop_vertices(loops%vertex_coordinates(:, :, loop_index), g, transformed_coords)
+
+                ! Calculate all loops on lattice
+                do y = 1, LS
+                    do x = 1, LS
+                        ! Translate the transformed path, wrapping coordinates into [1, LS].
+                        coords(1, :) = periodic(transformed_coords(1, :) + x)
+                        coords(2, :) = periodic(transformed_coords(2, :) + y)
+
+                        ! Convert vertex coordinates to site indices
+                        do i = 1, loops%number_of_vertices
+                            sites(i) = site_index(coords(:, i))
+                        enddo
+
+                        ! Compute propagators on all twisted configurations
+                        do n_y = 0, NCOL-1
+                            do n_x = 0, NCOL-1
+                                ! Trace over path-ordered product of matrix elements around loop to define operator phi[n](x, g)
+                                phi(n_x, n_y, x, y, g) = path_ordered_product(&
+                                    twisted_propagators(:, :, :, :, n_x, n_y), &
+                                    sites, &
+                                    loops%number_of_vertices&
+                                )
+                            enddo
+                        enddo
+                    enddo
+                enddo
+            else
+                phi(:, :, :, :, g) = 0.0_real64
             endif
         enddo
     end function
