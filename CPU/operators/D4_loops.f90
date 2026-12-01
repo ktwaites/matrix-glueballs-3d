@@ -581,8 +581,19 @@ module D4_loops
         integer(int32) :: transformed_coordinates(2, loops%number_of_vertices, 8)
         logical :: allow_reversal_
 
-        if (.not. allocated(loops%distinct_loops)) error stop 'path_intraloop_degeneracy: initialize loops first'
-        if (LS <= 0) error stop 'path_intraloop_degeneracy: lattice size must be positive'
+        ! Verify distinct_loops has been allocated
+        if (.not. allocated(loops%distinct_loops)) then
+            write(*, '(a, 4x, a)') "[Error][path_intraloop_degeneracy]", &
+            'initialize loops first'
+            error stop
+        endif
+
+        ! Verify lattice has a positive extent
+        if (LS <= 0) then
+            write(*, '(a, 4x, a)') "[Error][path_intraloop_degeneracy]", &
+            'path_intraloop_degeneracy: lattice size must be positive'
+            error stop
+        endif
 
         ! Set path-reversal default setting
         allow_reversal_ = .true.
@@ -680,8 +691,19 @@ module D4_loops
         integer(int32) :: transformed_coordinates(2, loops%number_of_vertices, 8)
         logical :: allow_reversal_, changed
 
-        if (.not. allocated(loops%distinct_loops)) error stop 'path_interloop_degeneracy: initialize loops first'
-        if (LS <= 0) error stop 'path_interloop_degeneracy: lattice size must be positive'
+        ! Verify distinct_loops has been allocated
+        if (.not. allocated(loops%distinct_loops)) then
+            write(*, '(a, 4x, a)') "[Error][path_intraloop_degeneracy]", &
+            'initialize loops first'
+            error stop
+        endif
+
+        ! Verify lattice has a positive extent
+        if (LS <= 0) then
+            write(*, '(a, 4x, a)') "[Error][path_intraloop_degeneracy]", &
+            'path_intraloop_degeneracy: lattice size must be positive'
+            error stop
+        endif
 
         ! Set default path-reversal setting
         allow_reversal_ = .true.
@@ -725,6 +747,7 @@ module D4_loops
                 if (.not. loops%distinct_loops(j)) exit
             enddo
         enddo
+
         ! A changed selection invalidates the compact indices and intra-loop classes.
         if (changed) call reset_loop_classification(loops)
     end subroutine path_interloop_degeneracy
@@ -823,8 +846,17 @@ module D4_loops
         complex(real64) :: phi(LS, LS, 8)
         integer(int32) :: i
 
-        if (.not. allocated(loops%distinct_loops)) error stop 'get_degeneracies: initialize loops first'
+        ! Check distinct_loops has been allocated
+        if (.not. allocated(loops%distinct_loops)) then
+            write(*, '(a, 4x, a)') "[Error][get_degeneracies]", &
+            'get_degeneracies: initialize loops first'
+            error stop
+        endif
+
+        ! Initialise all loops as being distinct
         loops%distinct_loops = .true.
+
+        ! Allocate distinct_loop_index and equivalent_index
         call reset_loop_classification(loops)
 
         ! Ignore any loops where any of the set of transformations are zero
@@ -839,6 +871,7 @@ module D4_loops
             endif
         enddo
 
+        ! Populate distinct_loop_index based on which loops have been found to be distinct
         call reset_loop_classification(loops)
 
         ! Ignore any loops where the whole set is degenerate with another
