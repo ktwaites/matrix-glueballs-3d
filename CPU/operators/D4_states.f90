@@ -5,6 +5,15 @@ module D4_states
     implicit none
 
     ! Class containing variables and methods common to all states
+    ! Group element indices:
+    !  * g=1 -> id
+    !  * g=2 -> R
+    !  * g=3 -> R2
+    !  * g=4 -> R3
+    !  * g=5 -> P
+    !  * g=6 -> PR
+    !  * g=7 -> PR2
+    !  * g=8 -> PR3
     type D4_state
         private
 
@@ -42,6 +51,14 @@ module D4_states
 
     ! Sub-class of D4_state for states where two operators can be constructed from a set of symmetry transformations of a given loop
     type, extends(D4_state) :: double_operator_state
+        private
+
+        ! Decriptor variables
+        integer(int32) :: symmetry_coefficients(8, 2) ! Coefficients multiplying loops that determinine the quantum numbers of each operator
+
+        contains
+            ! Factorise an operator based on the symmetry coefficients and equivalent indices of the operator. This returns a list of integers, that represent the coefficients of the loop symmetry transformations that should be added to construct the operator.
+            procedure :: factorise_operator=>factorise_double_operator
     end type
 
     ! Class containing variables and methods unique to q=0 J=0,2 glueballs
@@ -72,6 +89,9 @@ module D4_states
 
     contains
 
+
+    ! ---------------------------------- single_operator_state procedures ---------------------------------- !
+
     ! Factorise an operator based on symmetry coefficients and equivalent indices
     function factorise_single_operator(state, equivalent_index) result(factorise_operator)
         implicit none
@@ -94,18 +114,37 @@ module D4_states
         enddo
     end function
 
+
+    ! ---------------------------------- double_operator_state procedures ---------------------------------- !
+
+    ! Factorise the two operators one can obtain from a single loop based on symmetry coefficients and equivalent indices
+    function factorise_double_operator(state, equivalent_index) result(factorise_operator)
+        implicit none
+        class(double_operator_state), intent(inout) :: state
+        integer(int32), intent(in) :: equivalent_index(8)
+        integer(int32) :: factorise_operator(8, 2)
+
+        integer(int32) :: g
+
+        ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
+        factorise_operator = 0
+        do g = 1, 8
+            ! If the transformation is distinct, then this is the first time this loop has been encouterred in the factorisation. If not, the element of equivalent_index gives what transformation it is equivalent to, and hence how this loop factorises.
+            if (equivalent_index(g) == 0) then
+                factorise_operator(g, :) = state%symmetry_coefficients(g, :)
+            else
+                factorise_operator(equivalent_index(g), :) = factorise_operator(equivalent_index(g), :) &
+                + state%symmetry_coefficients(g, :)
+            endif
+        enddo
+    end function
+
+
+    ! --------------------------------- glueball_state_1d_irrep procedures --------------------------------- !
+
     ! Define symmetry coefficients for glueball states based on spin and parity quantum numbers
-    ! J is always in [0, 1, 2]
+    ! J is always in [0, 2]
     ! P is always in [-1, 1]
-    ! Group element indices:
-    !  * g=1 -> id
-    !  * g=2 -> R
-    !  * g=3 -> R2
-    !  * g=4 -> R3
-    !  * g=5 -> P
-    !  * g=6 -> PR
-    !  * g=7 -> PR2
-    !  * g=8 -> PR3
     subroutine get_D4_glueball_1d_irrep_sym_coeff(glueball)
         class(glueball_state_1d_irrep), intent(inout) :: glueball
 
