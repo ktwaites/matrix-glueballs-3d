@@ -202,13 +202,13 @@ module D4_loops
 
     ! Calculate representative transformations, or all of them if calculate_all
     ! is true. Geometric equivalents can differ at fixed position or momentum.
-    function loop_propagator(loops, loop_index, propagator_matrix, calculate_all) result(phi)
+    function loop_propagator(loops, loop_index, propagator_matrix, calculate_all) result(loop)
         implicit none
         class(loop_length), intent(in) :: loops
         integer(int32), intent(in) :: loop_index
         complex(real32), intent(in) :: propagator_matrix(NCOL, NCOL, SLICE_VOLUME, SLICE_VOLUME)
         logical, intent(in), optional :: calculate_all
-        complex(real64) :: phi(LS, LS, 8)
+        complex(real64) :: loop(LS, LS, 8)
 
         integer(int32), allocatable :: transformed_coords(:,:), coords(:,:), sites(:)
         integer(int32) :: g, x, y, i
@@ -231,7 +231,7 @@ module D4_loops
 
         ! Check if loop should be calculated, and output 0.0 if not
         if (.not. loops%distinct_loops(loop_index)) then
-            phi = 0.0_real64
+            loop = 0.0_real64
             return
         endif
 
@@ -260,23 +260,23 @@ module D4_loops
                         enddo
 
                         ! Trace over path-ordered product of matrix elements around loop to define operator phi[n](x, g)
-                        phi(x, y, g) = path_ordered_product(propagator_matrix, sites, loops%number_of_vertices)
+                        loop(x, y, g) = path_ordered_product(propagator_matrix, sites, loops%number_of_vertices)
                     enddo
                 enddo
             else
-                phi(:, :, g) = 0.0_real64
+                loop(:, :, g) = 0.0_real64
             endif
         enddo
     end function
 
     ! Calculate loop propagator on all twisted configurations
-    function loop_twisted_propagator(loops, loop_index, twisted_propagators, calculate_all) result(phi)
+    function loop_twisted_propagator(loops, loop_index, twisted_propagators, calculate_all) result(loop)
         implicit none
         class(loop_length), intent(inout) :: loops
         integer(int32) :: loop_index
         complex(real32) :: twisted_propagators(NCOL, NCOL, SLICE_VOLUME, SLICE_VOLUME, 0:NCOL-1, 0:NCOL-1)
         logical, intent(in), optional :: calculate_all
-        complex(real64) :: phi(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
+        complex(real64) :: loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
 
         integer :: n_x, n_y
         integer(int32), allocatable :: transformed_coords(:,:), coords(:,:), sites(:)
@@ -300,7 +300,7 @@ module D4_loops
 
         ! Check if loop should be calculated, and output 0.0 if not
         if (.not. loops%distinct_loops(loop_index)) then
-            phi = 0.0_real64
+            loop = 0.0_real64
             return
         endif
 
@@ -332,7 +332,7 @@ module D4_loops
                         do n_y = 0, NCOL-1
                             do n_x = 0, NCOL-1
                                 ! Trace over path-ordered product of matrix elements around loop to define operator phi[n](x, g)
-                                phi(n_x, n_y, x, y, g) = path_ordered_product(&
+                                loop(n_x, n_y, x, y, g) = path_ordered_product(&
                                     twisted_propagators(:, :, :, :, n_x, n_y), &
                                     sites, &
                                     loops%number_of_vertices&
@@ -342,7 +342,7 @@ module D4_loops
                     enddo
                 enddo
             else
-                phi(:, :, :, :, g) = 0.0_real64
+                loop(:, :, :, :, g) = 0.0_real64
             endif
         enddo
     end function
