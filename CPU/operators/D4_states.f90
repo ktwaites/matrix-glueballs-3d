@@ -1,5 +1,6 @@
 module D4_states
     use matrix_glueball_3d_parameters
+    use elementary_functions, only: exp_phase
     use D4_loops, only: loop_length
 
     implicit none
@@ -22,6 +23,7 @@ module D4_states
         integer(int32) :: number_of_distinct_loops ! Number of sets of distinct loops in given loop_length members given to state
         integer(int32) :: number_of_operators ! Number of operators projecting onto this state in the calculation
         integer(int32) :: winding(2) ! Winding coefficient of state
+        complex(real64), allocatable :: winding_phase_factor(:,:) ! Winding phase factors of state. Shape: (0:NCOL-1, 0:NCOL-1)
 
         ! Measurement variables
         real(real64), allocatable :: operators(:,:) ! Operators contributing to the state from the current field configuration
@@ -29,6 +31,9 @@ module D4_states
         real(real64), allocatable :: corr_matrix(:,:,:,:,:) ! Correlation matrix of operators contributing to the state
 
         contains
+            ! Calculate winding phase factors of state
+            procedure :: get_winding_phase_factors
+
             ! Allocate variables used in calculation
             procedure :: allocate_measurement_arrays
     end type
@@ -76,9 +81,19 @@ module D4_states
         integer(int32) :: parity ! Parity quantum number
 
         contains
+            !! Setup functions
+            ! Get symmetry coefficients for state, given spin and parity
             procedure :: get_sym_coeff=>get_D4_glueball_1d_irrep_sym_coeff
+
+            ! Get symmetry coefficients for every operator one can construct from all provided distinct loops
             procedure :: get_loop_coeff=>get_D4_glueball_1d_irrep_loop_coeff
+
+            ! Initialise glueball state with given spin and parity
             procedure :: init=>init_D4_glueball_1d_irrep_state
+
+            !! Measurement functions
+
+            !! Output functions
     end type
 
     ! Class containing variables and methods unique to q=0 J=1 glueballs
@@ -89,9 +104,19 @@ module D4_states
         integer(int32) :: parity ! Parity quantum number
 
         contains
+            !! Setup functions
+            ! Get symmetry coefficients for state, given J=1 and parity
             procedure :: get_sym_coeff=>get_D4_glueball_2d_irrep_sym_coeff
+
+            ! Get symmetry coefficients for every operator one can construct from all provided distinct loops
             procedure :: get_loop_coeff=>get_D4_glueball_2d_irrep_loop_coeff
+
+            ! Initialise glueball state with given J=1 and parity
             procedure :: init=>init_D4_glueball_2d_irrep_state
+
+            !! Measurement functions
+
+            !! Output functions
     end type
 
     ! Class containing variables and methods unique to q=0 torelons
@@ -107,6 +132,33 @@ module D4_states
 
     ! ---------------------------------------- D4_state procedures ----------------------------------------- !
 
+    ! Allocate and calculate winding phase factors for state
+    subroutine get_winding_phase_factors(state)
+        implicit none
+        class(D4_state), intent(inout) :: state
+
+        integer(int32) :: n_x, n_y
+
+        ! Allocate winding phase factor storage array
+        if (allocated(state%winding_phase_factor)) deallocate(state%winding_phase_factor)
+        allocate(state%winding_phase_factor(0:NCOL-1, 0:NCOL-1))
+
+        ! Calculate winding phase factors
+        if (all(state%winding == [0, 0])) then
+            state%winding_phase_factor = cmplx(1.0_real64, 0.0_real64, kind=real64)
+        else
+            do n_y = 0, NCOL-1
+                do n_x = 0, NCOL-1
+                    state%winding_phase_factor(n_x, n_y) = exp_phase(&
+                        -2.0_real64 * PI * real(state%winding(1) * n_x + state%winding(2) * n_y, kind=real64) &
+                        / real(NCOL, kind=real64) &
+                    )
+                enddo
+            enddo
+        endif
+    end subroutine
+
+    ! Allocate arrays storing operators, vevs and correlation matrix
     subroutine allocate_measurement_arrays(state, my_rank)
         implicit none
         class(D4_state), intent(inout) :: state
@@ -404,6 +456,10 @@ module D4_states
         ! Find how many operators contribute to this state by counting the number of TRUE values in the operator_contributes array
         glueball%number_of_operators = count(glueball%operator_contributes)
 
+        ! Define glueball winding as (0,0) and get phase factors
+        glueball%winding = [0, 0]
+        call glueball%get_winding_phase_factors()
+
         ! Allocate all storage variables
         call glueball%allocate_measurement_arrays(my_rank)
     end subroutine
@@ -603,6 +659,10 @@ module D4_states
 
         ! Find how many operators contribute to this state by counting the number of TRUE values in the operator_contributes array
         glueball%number_of_operators = count(glueball%operator_contributes)
+
+        ! Define glueball winding as (0,0) and get phase factors
+        glueball%winding = [0, 0]
+        call glueball%get_winding_phase_factors()
 
         ! Allocate all measurement arrays
         call glueball%allocate_measurement_arrays(my_rank)
