@@ -23,18 +23,14 @@ module D4_states
         integer(int32) :: number_of_operators ! Number of operators projecting onto this state in the calculation
         integer(int32) :: winding(2) ! Winding coefficient of state
 
-        ! Loops that contribute to the state and their info
-        integer(int32), allocatable :: loop_coefficients(:,:) ! Symmetry coefficients for each loop, taking into account the intraloop degeneracies
-        logical, allocatable :: loop_contributes(:,:) ! Flags for whether a given loop should be added to operators for this state
-        logical, allocatable :: operator_contributes(:) ! Flags for whether a given set of loops can form an operator that projects onto this state
-
         ! Measurement variables
         real(real64), allocatable :: operators(:,:) ! Operators contributing to the state from the current field configuration
         real(real64), allocatable :: vevs(:,:,:) ! Vevs of operators contributing to the state
         real(real64), allocatable :: corr_matrix(:,:,:,:,:) ! Correlation matrix of operators contributing to the state
 
         contains
-            
+            ! Allocate variables used in calculation
+            procedure :: allocate_measurement_arrays
     end type
 
     ! Sub-class of D4_state for states where a single operator can be constructed from a set of symmetry transformations of a given loop
@@ -43,6 +39,11 @@ module D4_states
 
         ! Decriptor variables
         integer(int32) :: symmetry_coefficients(8) ! Coefficients multiplying loops that determinine the quantum numbers of each operator
+
+        ! Loops that contribute to the state and their info
+        integer(int32), allocatable :: loop_coefficients(:,:) ! Symmetry coefficients for each loop, taking into account the intraloop degeneracies. Array has shape (8, <number of distinct loops>)
+        logical, allocatable :: loop_contributes(:,:) ! Flags for whether a given loop should be added to operators for this state. Array has shape (8, <number of distinct loops>)
+        logical, allocatable :: operator_contributes(:) ! Flags for whether a given set of loops can form an operator that projects onto this state. Array has shape (<number of distinct loops>)
 
         contains
             ! Factorise an operator based on the symmetry coefficients and equivalent indices of the operator. This returns a list of integers, that represent the coefficients of the loop symmetry transformations that should be added to construct the operator.
@@ -55,6 +56,11 @@ module D4_states
 
         ! Decriptor variables
         integer(int32) :: symmetry_coefficients(8, 2) ! Coefficients multiplying loops that determinine the quantum numbers of each operator
+
+        ! Loops that contribute to the state and their info
+        integer(int32), allocatable :: loop_coefficients(:,:,:) ! Symmetry coefficients for each loop, taking into account the intraloop degeneracies. The second index accounts for each possible operator one can form from the loop. Array has shape (8, 2, <number of distinct loops>)
+        logical, allocatable :: loop_contributes(:,:,:) ! Flags for whether a given loop should be added to operators for this state. The second index accounts for each possible operator one can form from the loop. Array has shape (8, 2, <number of distinct loops>)
+        logical, allocatable :: operator_contributes(:,:) ! Flags for whether a given set of loops can form an operator that projects onto this state. The first index accounts for each possible operator one can form from the loop. Array has shape (2 <number of distinct loops>)
 
         contains
             ! Factorise an operator based on the symmetry coefficients and equivalent indices of the operator. This returns a list of integers, that represent the coefficients of the loop symmetry transformations that should be added to construct the operator.
@@ -77,6 +83,15 @@ module D4_states
 
     ! Class containing variables and methods unique to q=0 J=1 glueballs
     type, extends(double_operator_state) :: glueball_state_2d_irrep
+        private
+
+        ! Descriptor variables
+        integer(int32) :: parity ! Parity quantum number
+
+        contains
+            procedure :: get_sym_coeff=>get_D4_glueball_2d_irrep_sym_coeff
+            procedure :: get_loop_coeff=>get_D4_glueball_2d_irrep_loop_coeff
+            procedure :: init=>init_D4_glueball_2d_irrep_state
     end type
 
     ! Class containing variables and methods unique to q=0 torelons
@@ -88,6 +103,36 @@ module D4_states
     end type
 
     contains
+
+
+    ! ---------------------------------------- D4_state procedures ----------------------------------------- !
+
+    subroutine allocate_measurement_arrays(state, my_rank)
+        implicit none
+        class(D4_state), intent(inout) :: state
+        integer(int32), intent(in), optional :: my_rank
+
+        logical :: allocate_operators, allocate_measurments
+
+        ! By default, assume this is a non-MPI program, and so allocate all arrays
+        if (present(my_rank)) then
+            allocate_operators = (my_rank /= 0)
+            allocate_measurments = (my_rank == 0)
+        else
+            allocate_operators = .true.
+            allocate_measurments = .true.
+        endif
+
+        ! Allocate all storage variables
+        if (allocate_operators) then
+            allocate(state%operators(2, state%number_of_operators))
+        endif
+        if (allocate_measurments) then
+            allocate(state%vevs(2, state%number_of_operators, NUM_BINS), &
+            state%corr_matrix(2, state%number_of_operators, state%number_of_operators, &
+            0:MAX_DELTA_T, NUM_BINS))
+        endif
+    end subroutine
 
 
     ! ---------------------------------- single_operator_state procedures ---------------------------------- !
@@ -185,7 +230,7 @@ module D4_states
         class(glueball_state_1d_irrep), intent(inout) :: glueball
         class(loop_length), intent(in) :: loop_members(:)
 
-        integer(int32) :: loop_index, operator_index, number_of_loop_types, loop_type, i, j
+        integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type, i, j
         integer(int32), allocatable :: number_of_distinct_loops(:), number_of_vertices(:), &
         number_of_loops(:), distinct_loop_index(:), equivalent_index(:,:)
         logical :: equal_vertex_count
@@ -232,7 +277,7 @@ module D4_states
         glueball%loop_coefficients = 0
 
         ! Find loop coefficients for every distinct loop for this state
-        operator_index = 0
+        overall_distinct_loop_index = 0
         do loop_type = 1, number_of_loop_types
             ! Get indices of distinct loops and equivalent indices in this loop type
             allocate(distinct_loop_index(number_of_loops(loop_type)), &
@@ -248,8 +293,8 @@ module D4_states
                 ! If this is a distinct loop, compute its loop coefficients
                 if (distinct_loops(loop_index)) then
                     ! Update operator_index and check it has not gone out of bounds
-                    operator_index = operator_index + 1
-                    if (operator_index > glueball%number_of_distinct_loops) then
+                    overall_distinct_loop_index = overall_distinct_loop_index + 1
+                    if (overall_distinct_loop_index > glueball%number_of_distinct_loops) then
                         write(*, '(a, 4x, a)') "[Error][get_D4_glueball_1d_irrep_loop_coeff]", &
                         "operator_index has gone out of bounds"
                     endif
@@ -265,7 +310,8 @@ module D4_states
                     endif
 
                     ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
-                    glueball%loop_coefficients(:, operator_index) = glueball%factorise_operator(&
+                    glueball%loop_coefficients(:, overall_distinct_loop_index) &
+                    = glueball%factorise_operator(&
                         equivalent_index(:, distinct_loop_index(loop_index)) &
                     )
                 endif
@@ -285,7 +331,7 @@ module D4_states
         integer(int32), intent(in), optional :: my_rank
 
         integer(int32) :: number_of_loop_types, number_of_vertices(size(loop_members)), loop_type, i, k
-        logical :: equal_vertex_count, allocate_operators, allocate_measurments
+        logical :: equal_vertex_count
         character(len=15) :: file_spin, file_parity
 
         ! Check given spin and parity are valid
@@ -319,15 +365,6 @@ module D4_states
             write(*, '(a, 4x, a)') "[Error][get_D4_glueball_1d_irrep_loop_coeff]", &
             "Two instances of loop_length cannot have the same number of vertices"
             error stop
-        endif
-
-        ! By default, assume this is a non-MPI program, and so allocate all arrays
-        if (present(my_rank)) then
-            allocate_operators = (my_rank /= 0)
-            allocate_measurments = (my_rank == 0)
-        else
-            allocate_operators = .true.
-            allocate_measurments = .true.
         endif
         
         ! Assign spin and parity to glueball state
@@ -368,13 +405,206 @@ module D4_states
         glueball%number_of_operators = count(glueball%operator_contributes)
 
         ! Allocate all storage variables
-        if (allocate_operators) then
-            allocate(glueball%operators(2, glueball%number_of_operators))
+        call glueball%allocate_measurement_arrays(my_rank)
+    end subroutine
+
+
+    ! --------------------------------- glueball_state_2d_irrep procedures --------------------------------- !
+
+    ! Define symmetry coefficients for glueball states based on parity quantum number (spin = 1)
+    ! P is always in [-1, 1]
+    subroutine get_D4_glueball_2d_irrep_sym_coeff(glueball)
+        class(glueball_state_2d_irrep), intent(inout) :: glueball
+
+        ! Define symmetry coefficients for each allowed parity
+        select case (glueball%parity)
+        case(1)
+            glueball%symmetry_coefficients(:, 1) = [1, 0, -1, 0, 1, 0, -1, 0]
+            glueball%symmetry_coefficients(:, 2) = [0, 1, 0, -1, 0, 1, 0, -1]
+        case(-1)
+            glueball%symmetry_coefficients(:, 1) = [1, 0, -1, 0, -1, 0, 1, 0]
+            glueball%symmetry_coefficients(:, 2) = [0, 1, 0, -1, 0, -1, 0, 1]
+        case default
+            write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_2d_irrep_sym_coeff]", &
+            "Invalid parity:", glueball%parity
+            error stop
+        end select
+    end subroutine
+
+    ! Find symmetry coefficients for all distinct loops, taking into account their intraloop degeneracies
+    subroutine get_D4_glueball_2d_irrep_loop_coeff(glueball, loop_members)
+        implicit none
+        class(glueball_state_2d_irrep), intent(inout) :: glueball
+        class(loop_length), intent(in) :: loop_members(:)
+
+        integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type, i, j
+        integer(int32), allocatable :: number_of_distinct_loops(:), number_of_vertices(:), &
+        number_of_loops(:), distinct_loop_index(:), equivalent_index(:,:)
+        logical :: equal_vertex_count
+        logical, allocatable :: distinct_loops(:)
+
+        ! Get number of loop types
+        number_of_loop_types = size(loop_members)
+
+        ! Allocate storage for loop data
+        allocate(number_of_distinct_loops(number_of_loop_types), &
+        number_of_vertices(number_of_loop_types), &
+        number_of_loops(number_of_loop_types))
+
+        ! Get loop data for each loop type
+        do loop_type = 1, number_of_loop_types
+            number_of_distinct_loops(loop_type) = loop_members(loop_type)%get_number_of_distinct_loops()
+            number_of_vertices(loop_type) = loop_members(loop_type)%get_number_of_vertices()
+            number_of_loops(loop_type) = loop_members(loop_type)%get_number_of_loops()
+        enddo
+
+        ! Check if any loop members have the same number of vertices and reject if they do
+        equal_vertex_count = .false.
+        do i = 1, number_of_loop_types
+            do j = i+1, number_of_loop_types
+                if (number_of_vertices(i) == number_of_vertices(j)) then
+                    equal_vertex_count = .true.
+                    exit
+                endif
+            enddo
+            if (equal_vertex_count) exit
+        enddo
+        if (equal_vertex_count) then
+            write(*, '(a, 4x, a)') "[Error][get_D4_glueball_1d_irrep_loop_coeff]", &
+            "Two instances of loop_length cannot have the same number of vertices"
+            error stop
         endif
-        if (allocate_measurments) then
-            allocate(glueball%vevs(2, glueball%number_of_operators, NUM_BINS), &
-            glueball%corr_matrix(2, glueball%number_of_operators, glueball%number_of_operators, &
-            0:MAX_DELTA_T, NUM_BINS))
+
+        ! Get total number of distinct loops across all loop types
+        glueball%number_of_distinct_loops = sum(number_of_distinct_loops)
+
+        ! Allocate loop coefficient array
+        if (allocated(glueball%loop_coefficients)) deallocate(glueball%loop_coefficients)
+        allocate(glueball%loop_coefficients(8, 2, glueball%number_of_distinct_loops))
+        glueball%loop_coefficients = 0
+
+        ! Find loop coefficients for every distinct loop for this state
+        overall_distinct_loop_index = 0
+        do loop_type = 1, number_of_loop_types
+            ! Get indices of distinct loops and equivalent indices in this loop type
+            allocate(distinct_loop_index(number_of_loops(loop_type)), &
+            distinct_loops(number_of_loops(loop_type)), &
+            equivalent_index(8, number_of_distinct_loops(loop_type)))
+            distinct_loop_index = loop_members(loop_type)%get_distinct_loop_index()
+            distinct_loops = loop_members(loop_type)%get_distinct_loops()
+            equivalent_index = loop_members(loop_index)%get_equivalent_index()
+
+            ! Iterate over distinct loops in this loop type
+            ! loop_index refers to the index of the loop within the loop_length member, so includes degenerate loops. Therefore max(loop_index) >= number_of_distinct_loops(loop_type).
+            do loop_index = 1, number_of_loops(loop_type)
+                ! If this is a distinct loop, compute its loop coefficients
+                if (distinct_loops(loop_index)) then
+                    ! Update overall_distinct_loop_index and check it has not gone out of bounds
+                    overall_distinct_loop_index = overall_distinct_loop_index + 1
+                    if (overall_distinct_loop_index > glueball%number_of_distinct_loops) then
+                        write(*, '(a, 4x, a)') "[Error][get_D4_glueball_2d_irrep_loop_coeff]", &
+                        "operator_index has gone out of bounds"
+                    endif
+
+                    ! Check the distinct loop index is valid
+                    if (&
+                        distinct_loop_index(loop_index) < 1 &
+                        .or. distinct_loop_index(loop_index) > number_of_distinct_loops(loop_type)&
+                        ) then
+                        write(*, '(a, 4x, a)') "[Error][get_D4_glueball_2d_irrep_loop_coeff]", &
+                        "distinct loop index must be in the range [1, <number of distinct loops>]"
+                        error stop
+                    endif
+
+                    ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
+                    glueball%loop_coefficients(:, :, overall_distinct_loop_index) &
+                    = glueball%factorise_operator(&
+                        equivalent_index(:, distinct_loop_index(loop_index)) &
+                    )
+                endif
+            enddo
+
+            ! Deallocate arrays specific to this loop type
+            deallocate(distinct_loop_index, distinct_loops, equivalent_index)
+        enddo
+    end subroutine
+
+    ! Initialise glueball state
+    subroutine init_D4_glueball_2d_irrep_state(glueball, P, loop_members, my_rank)
+        implicit none
+        class(glueball_state_2d_irrep), intent(inout) :: glueball
+        integer(int32), intent(in) :: P
+        class(loop_length), intent(in) :: loop_members(:)
+        integer(int32), intent(in), optional :: my_rank
+
+        integer(int32) :: number_of_loop_types, number_of_vertices(size(loop_members)), loop_type, i, k
+        logical :: equal_vertex_count
+        character(len=15) :: file_parity
+
+        ! Check given parity is valid
+        if (P /= 1 .and. P /= -1) then
+            write(*, '(a, 4x, a)') "[Error][init_D4_glueball_2d_irrep_state]", &
+            "Glueball parity must be P = +1, -1"
+            error stop
         endif
+
+        ! Check if any loop members have the same number of vertices and reject if they do
+        number_of_loop_types = size(loop_members)
+        do loop_type = 1, number_of_loop_types
+            number_of_vertices(loop_type) = loop_members(loop_type)%get_number_of_vertices()
+        enddo
+        equal_vertex_count = .false.
+        do i = 1, number_of_loop_types
+            do k = i+1, number_of_loop_types
+                if (number_of_vertices(i) == number_of_vertices(k)) then
+                    equal_vertex_count = .true.
+                    exit
+                endif
+            enddo
+            if (equal_vertex_count) exit
+        enddo
+        if (equal_vertex_count) then
+            write(*, '(a, 4x, a)') "[Error][get_D4_glueball_2d_irrep_loop_coeff]", &
+            "Two instances of loop_length cannot have the same number of vertices"
+            error stop
+        endif
+        
+        ! Assign parity to glueball state
+        glueball%parity = P
+
+        ! Construct string identifying state
+        select case (P)
+        case(1)
+            file_parity = 'P'
+        case(-1)
+            file_parity = 'M'
+        case default
+            write(*, '(a, 4x, a)') "[Error][init_D4_glueball_2d_irrep_state]", &
+            "Glueball parity must be P = +1, -1"
+            error stop
+        end select
+        glueball%identifier = 'glueball_J1' // trim(file_parity) // 'q0'
+
+        ! Get symmetry coefficients for state
+        call glueball%get_sym_coeff()
+
+        ! Allocate and assign loop_coefficients
+        call glueball%get_loop_coeff(loop_members)
+
+        ! Allocate and assign loop_contributes array
+        ! An element of loop_contributes is TRUE only if the loop contributes to the state, which is determined by if its coefficient is non-zero
+        allocate(glueball%loop_contributes(8, 2, glueball%number_of_distinct_loops))
+        glueball%loop_contributes = (glueball%loop_coefficients == 0)
+
+        ! Allocate and assign operator_contributes array
+        ! An element of operator_contributes is TRUE only if any of the symmetry transformations of the given loop contribute to the state
+        allocate(glueball%operator_contributes(2, glueball%number_of_distinct_loops))
+        glueball%operator_contributes = any(glueball%loop_contributes, dim=1)
+
+        ! Find how many operators contribute to this state by counting the number of TRUE values in the operator_contributes array
+        glueball%number_of_operators = count(glueball%operator_contributes)
+
+        ! Allocate all measurement arrays
+        call glueball%allocate_measurement_arrays(my_rank)
     end subroutine
 end module
