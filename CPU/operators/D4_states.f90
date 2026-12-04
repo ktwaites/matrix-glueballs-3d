@@ -24,6 +24,10 @@ module D4_states
         real(real64), allocatable :: operators(:,:) ! Operators contributing to the state from the current field configuration
         real(real64), allocatable :: vevs(:,:,:) ! Vevs of operators contributing to the state
         real(real64), allocatable :: corr_matrix(:,:,:,:,:) ! Correlation matrix of operators contributing to the state
+
+        contains
+            ! Factorise an operator based on the symmetry coefficients and equivalent indices of the operator. This returns a list of integers, that represent the coefficients of the loop symmetry transformations that should be added to construct the operator.
+            procedure :: factorise_operator
     end type
 
     ! Class containing variables and methods unique to q=0 glueballs
@@ -49,6 +53,28 @@ module D4_states
     end type
 
     contains
+
+    ! Factorise an operator based on symmetry coefficients and equivalent indices
+    function factorise_operator(state, equivalent_index)
+        implicit none
+        class(D4_state), intent(inout) :: state
+        integer(int32), intent(in) :: equivalent_index(8)
+        integer(int32) :: factorise_operator(8)
+
+        integer(int32) :: g
+
+        ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
+        factorise_operator = 0
+        do g = 1, 8
+            ! If the transformation is distinct, then this is the first time this loop has been encouterred in the factorisation. If not, the element of equivalent_index gives what transformation it is equivalent to, and hence how this loop factorises.
+            if (equivalent_index(g) == 0) then
+                factorise_operator(g) = state%symmetry_coefficients(g)
+            else
+                factorise_operator(equivalent_index(g)) = factorise_operator(equivalent_index(g)) &
+                + state%symmetry_coefficients(g)
+            endif
+        enddo
+    end function
 
     ! Define symmetry coefficients for glueball states based on spin and parity quantum numbers
     ! J is always in [0, 1, 2]
@@ -182,21 +208,9 @@ module D4_states
                     endif
 
                     ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
-                    do g = 1, 8
-                        ! If the transformation is distinct, then this is the first time this loop has been encouterred in the factorisation. If not, the element of equivalent_index gives what transformation it is equivalent to, and hence how this loop factorises.
-                        if (equivalent_index(g, distinct_loop_index(loop_index)) == 0) then
-                            glueball%loop_coefficients(g, operator_index) = glueball%symmetry_coefficients(g)
-                        else
-                            glueball%loop_coefficients(&
-                                equivalent_index(g, distinct_loop_index(loop_index)), &
-                                operator_index &
-                            ) = glueball%loop_coefficients(&
-                                equivalent_index(g, distinct_loop_index(loop_index)), &
-                                operator_index &
-                            ) &
-                            + glueball%symmetry_coefficients(g)
-                        endif
-                    enddo
+                    glueball%loop_coefficients(:, operator_index) = glueball%factorise_operator(&
+                        equivalent_index(:, distinct_loop_index(loop_index)) &
+                    )
                 endif
             enddo
 
