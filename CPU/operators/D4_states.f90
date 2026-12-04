@@ -100,6 +100,7 @@ module D4_states
             procedure :: init=>init_D4_glueball_1d_irrep_state
 
             !! Measurement functions
+            procedure :: get_operator=>get_D4_glueball_1d_irrep_operator
 
             !! Output functions
     end type
@@ -352,7 +353,6 @@ module D4_states
         integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type
         integer(int32), allocatable :: number_of_distinct_loops(:), number_of_loops(:), &
         distinct_loop_index(:), equivalent_index(:,:)
-        logical :: equal_vertex_count
         logical, allocatable :: distinct_loops(:)
 
         ! Get number of loop types
@@ -523,10 +523,40 @@ module D4_states
         complex(real64), intent(in) :: phi(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
         integer(int32) :: loop_index
 
+        complex(real64) :: winding_sum(LS, LS)
+        real(real64) :: lattice_sum(2)
         integer(int32) :: n_x, n_y, x, y, g
 
         ! Look up whether operator should be calculated
         if (glueball%operator_contributes(loop_index)) then
+            ! Compute operator contribution if loop contributes to operator
+            do g = 1, 8
+                if (glueball%loop_contributes(g, loop_index)) then
+                    ! Calculate winding sum
+                    winding_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
+                    do concurrent (n_x = 0:NCOL-1, n_y = 0:NCOL-1)
+                        winding_sum = winding_sum + phi(n_x, n_y, :, :, g)
+                    enddo
+
+                    ! Calculate sum over lattice
+                    lattice_sum = 0.0_real64
+                    do concurrent (x = 1:LS, y = 1:LS)
+                        lattice_sum(1) = lattice_sum(1) + winding_sum(x, y)%re
+                        lattice_sum(2) = lattice_sum(2) + winding_sum(x, y)%im
+                    enddo
+
+                    ! Add loop contribution to operator with appropriate weighting
+                    glueball%operators(:, glueball%operator_index) &
+                    = glueball%operators(:, glueball%operator_index) &
+                    + cmplx(&
+                        real(glueball%loop_coefficients(g, loop_index), kind=real64) * lattice_sum, &
+                        0.0_real64, &
+                        kind=real64&
+                    )
+                endif
+            enddo
+            ! Update operator_index
+            glueball%operator_index = glueball%operator_index + 1
         endif
     end subroutine
 
@@ -642,8 +672,6 @@ module D4_states
         integer(int32), intent(in) :: P
         class(loop_length), intent(in) :: loop_members(:)
         integer(int32), intent(in), optional :: my_rank
-
-        logical :: equal_vertex_count
         character(len=15) :: file_parity
 
         ! Check given parity is valid
