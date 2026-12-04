@@ -12,7 +12,6 @@ module D4_states
         character(len=255) :: identifier ! String identifying the state, used when outputting vev and correlation matrix results
         integer(int32) :: number_of_distinct_loops ! Number of sets of distinct loops in given loop_length members given to state
         integer(int32) :: number_of_operators ! Number of operators projecting onto this state in the calculation
-        integer(int32) :: symmetry_coefficients(8) ! Coefficients multiplying loops that determinine the quantum numbers of each operator
         integer(int32) :: winding(2) ! Winding coefficient of state
 
         ! Loops that contribute to the state and their info
@@ -26,12 +25,27 @@ module D4_states
         real(real64), allocatable :: corr_matrix(:,:,:,:,:) ! Correlation matrix of operators contributing to the state
 
         contains
-            ! Factorise an operator based on the symmetry coefficients and equivalent indices of the operator. This returns a list of integers, that represent the coefficients of the loop symmetry transformations that should be added to construct the operator.
-            procedure :: factorise_operator
+            
     end type
 
-    ! Class containing variables and methods unique to q=0 glueballs
-    type, extends(D4_state) :: glueball_state_1d_irrep
+    ! Sub-class of D4_state for states where a single operator can be constructed from a set of symmetry transformations of a given loop
+    type, extends(D4_state) :: single_operator_state
+        private
+
+        ! Decriptor variables
+        integer(int32) :: symmetry_coefficients(8) ! Coefficients multiplying loops that determinine the quantum numbers of each operator
+
+        contains
+            ! Factorise an operator based on the symmetry coefficients and equivalent indices of the operator. This returns a list of integers, that represent the coefficients of the loop symmetry transformations that should be added to construct the operator.
+            procedure :: factorise_operator=>factorise_single_operator
+    end type
+
+    ! Sub-class of D4_state for states where two operators can be constructed from a set of symmetry transformations of a given loop
+    type, extends(D4_state) :: double_operator_state
+    end type
+
+    ! Class containing variables and methods unique to q=0 J=0,2 glueballs
+    type, extends(single_operator_state) :: glueball_state_1d_irrep
         private
 
         ! Descriptor variables
@@ -44,20 +58,24 @@ module D4_states
             procedure :: init=>init_D4_glueball_1d_irrep_state
     end type
 
+    ! Class containing variables and methods unique to q=0 J=1 glueballs
+    type, extends(double_operator_state) :: glueball_state_2d_irrep
+    end type
+
     ! Class containing variables and methods unique to q=0 torelons
-    type, extends(D4_state) :: torelon_state
+    type, extends(double_operator_state) :: torelon_state
     end type
 
     ! Class containing variables and methods unique to q/=0 torelons
-    type, extends(D4_state) :: torelon_momentum_state
+    type, extends(double_operator_state) :: torelon_momentum_state
     end type
 
     contains
 
     ! Factorise an operator based on symmetry coefficients and equivalent indices
-    function factorise_operator(state, equivalent_index)
+    function factorise_single_operator(state, equivalent_index) result(factorise_operator)
         implicit none
-        class(D4_state), intent(inout) :: state
+        class(single_operator_state), intent(inout) :: state
         integer(int32), intent(in) :: equivalent_index(8)
         integer(int32) :: factorise_operator(8)
 
@@ -128,7 +146,7 @@ module D4_states
         class(glueball_state_1d_irrep), intent(inout) :: glueball
         class(loop_length), intent(in) :: loop_members(:)
 
-        integer(int32) :: g, loop_index, operator_index, number_of_loop_types, loop_type, i, j
+        integer(int32) :: loop_index, operator_index, number_of_loop_types, loop_type, i, j
         integer(int32), allocatable :: number_of_distinct_loops(:), number_of_vertices(:), &
         number_of_loops(:), distinct_loop_index(:), equivalent_index(:,:)
         logical :: equal_vertex_count
