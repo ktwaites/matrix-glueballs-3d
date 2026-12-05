@@ -364,10 +364,118 @@ module D4_loops
     end function
 
     ! Calculate zero-momentum glueball-winding loops for given loop set
+    function get_glueball_loops(loops, distinct_loop_index, loop) result(glueball_loops)
+        implicit none
+        class(loop_length), intent(inout) :: loops
+        integer(int32), intent(in) :: distinct_loop_index
+        complex(real64), intent(in) :: loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
+        complex(real64) :: glueball_loops(2, 8)
+
+        integer(int32) :: n_x, n_y, x, y, g
+        complex(real64) :: winding_sum(LS, LS)
+        real(real64) :: lattice_sum(2)
+
+        ! Calculate all independant loops in the given set
+        do g = 1, 8
+            if (loops%equivalent_index(g, distinct_loop_index) == 0) then
+                ! Calculate winding sum
+                winding_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
+                do concurrent (n_x = 0:NCOL-1, n_y = 0:NCOL-1)
+                    winding_sum = winding_sum + loop(n_x, n_y, :, :, g)
+                enddo
+
+                ! Calculate lattice sum
+                lattice_sum = 0.0_real64
+                do concurrent (x = 1:LS, y=1:LS)
+                    lattice_sum(1) = lattice_sum(1) + winding_sum(x, y)%re
+                    lattice_sum(2) = lattice_sum(2) + winding_sum(x, y)%im
+                enddo
+
+                ! Output result
+                glueball_loops(:, g) = cmplx(lattice_sum, 0.0_real64, kind=real64)
+            else
+                ! Output 0.0 if loop is not needed
+                glueball_loops(:, g) = cmplx(0.0_real64, 0.0_real64, kind=real64)
+            endif
+        enddo
+    end function
 
     ! Calculate all zero-momentum torelon x-winding loops for given loop set
+    function get_torelon_loops(loops, distinct_loop_index, loop) result(torelon_loops)
+        implicit none
+        class(loop_length), intent(inout) :: loops
+        integer(int32), intent(in) :: distinct_loop_index
+        complex(real64), intent(in) :: loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
+        complex(real64) :: torelon_loops(2, 8)
+
+        integer(int32) :: n_x, n_y, x, y, g
+        complex(real64) :: winding_sum(LS, LS)
+        real(real64) :: lattice_sum(2)
+
+        ! Calculate all independant loops in the given set
+        do g = 1, 8
+            if (loops%equivalent_index(g, distinct_loop_index) == 0) then
+                ! Calculate winding sum
+                winding_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
+                do concurrent (n_x = 0:NCOL-1, n_y = 0:NCOL-1)
+                    winding_sum = winding_sum + winding_phase_factor(n_x, n_y) * loop(n_x, n_y, :, :, g)
+                enddo
+
+                ! Calculate lattice sum
+                lattice_sum = 0.0_real64
+                do concurrent (x = 1:LS, y=1:LS)
+                    lattice_sum(1) = lattice_sum(1) + winding_sum(x, y)%re
+                    lattice_sum(2) = lattice_sum(2) + winding_sum(x, y)%im
+                enddo
+
+                ! Output result
+                torelon_loops(:, g) = cmplx(lattice_sum, 0.0_real64, kind=real64)
+            else
+                ! Output 0.0 if loop is not needed
+                torelon_loops(:, g) = cmplx(0.0_real64, 0.0_real64, kind=real64)
+            endif
+        enddo
+    end function
 
     ! Calculate all nonzero-momentum torelon x-winding loops for given loop set
+    function get_torelon_momentum_loops(loops, distinct_loop_index, loop, momentum) &
+        result(torelon_momentum_loops)
+        implicit none
+        class(loop_length), intent(inout) :: loops
+        integer(int32), intent(in) :: distinct_loop_index, momentum
+        complex(real64), intent(in) :: loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
+        complex(real64) :: torelon_momentum_loops(2, 8)
+
+        integer(int32) :: n_x, n_y, x, y, g
+        complex(real64) :: winding_sum(LS, LS)
+        complex(real64) :: lattice_sum(2)
+
+        ! Calculate all independant loops in the given set
+        do g = 1, 8
+            if (loops%equivalent_index(g, distinct_loop_index) == 0) then
+                ! Calculate winding sum
+                winding_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
+                do concurrent (n_x = 0:NCOL-1, n_y = 0:NCOL-1)
+                    winding_sum = winding_sum + winding_phase_factor(n_x, n_y) * loop(n_x, n_y, :, :, g)
+                enddo
+
+                ! Calculate lattice sum
+                lattice_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
+                do concurrent (x = 1:LS, y=1:LS)
+                    lattice_sum(1) = lattice_sum(1) &
+                    + momentum_phase(x, y, momentum) * real(winding_sum(x, y)%re, kind=real64)
+                    lattice_sum(2) = lattice_sum(2) &
+                    + momentum_phase(x, y, momentum) * real(winding_sum(x, y)%im, kind=real64)
+                enddo
+
+                ! Output result
+                torelon_momentum_loops(:, g) = lattice_sum
+            else
+                ! Output 0.0 if loop is not needed
+                torelon_momentum_loops(:, g) = cmplx(0.0_real64, 0.0_real64, kind=real64)
+            endif
+        enddo
+    end function
 
 
     ! --------------------------------------- Setup loops class member -------------------------------------- !
