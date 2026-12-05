@@ -119,6 +119,7 @@ module D4_states
             procedure :: init=>init_D4_glueball_2d_irrep_state
 
             !! Measurement functions
+            procedure :: get_operator=>get_D4_glueball_2d_irrep_operator
 
             !! Output functions
     end type
@@ -672,5 +673,46 @@ module D4_states
 
         ! Allocate all measurement arrays
         call glueball%allocate_measurement_arrays(my_rank)
+    end subroutine
+
+    ! Calculate the glueball (w=(0,0)) operator given from a given set of loops
+    ! 
+    ! Inputs:
+    !  * glueball: state object containing data on loops, used to sum loop transformations correctly. Also
+    !    contains index of which element of operators array result should be saved to (operator_index)
+    !  * phi(8): loops calculated from get_glueball_loops in D4_loops module for every symmetry transformation
+    !  * distinct_loop_index: overall index of distinct loop set, phi, being passed into function
+    !
+    ! Outputs:
+    !  * glueball%operators: array is updated with newly calculated operator at the given index with both
+    !    Re and Im parts in index 1
+    !  * glueball%operator_index: updated and returned ready for the next operator to be calculated
+
+    subroutine get_D4_glueball_2d_irrep_operator(glueball, phi, distinct_loop_index)
+        implicit none
+        class(glueball_state_2d_irrep), intent(inout) :: glueball
+        real(real64), intent(in) :: phi(2, 8)
+        integer(int32) :: distinct_loop_index
+
+        integer(int32) :: g, i
+
+        ! Repeat for both operators that can be constructed from this loop set
+        do i = 1, 2
+            ! Look up whether operator should be calculated
+            if (glueball%operator_contributes(i, distinct_loop_index)) then
+                ! Compute operator contribution if loop contributes to operator
+                do g = 1, 8
+                    if (glueball%loop_contributes(g, i, distinct_loop_index)) then
+                        ! Add loop contribution to operator with appropriate weighting
+                        glueball%operators(:, glueball%operator_index) &
+                        = glueball%operators(:, glueball%operator_index) &
+                        + real(glueball%loop_coefficients(g, i, distinct_loop_index), kind=real64) * phi(:, g)
+                    endif
+                enddo
+
+                ! Update operator_index
+                glueball%operator_index = glueball%operator_index + 1
+            endif
+        enddo
     end subroutine
 end module
