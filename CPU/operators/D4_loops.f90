@@ -8,7 +8,7 @@ module D4_loops
 
     private :: transform_loop_vertices, translated_paths_match, reset_loop_classification
 
-    complex(real64), allocatable :: momentum_phase(:,:,:)
+    complex(real64), allocatable :: momentum_phase(:,:,:), winding_phase_factor(:,:)
     integer(int32) :: multiply_D4_elements(8,8) = 0
 
     type loop_length
@@ -41,6 +41,9 @@ module D4_loops
             procedure :: get_equivalent_index
     end type
 
+    ! Variables for calculation of all loops
+    type(loop_length), allocatable :: all_loops(:)
+
     contains
 
     ! Setup function for loop calculations
@@ -59,7 +62,7 @@ module D4_loops
     subroutine setup_loops()
         implicit none
 
-        integer(int32) :: q, x, Id(2,2), R(2,2), P(2,2), result(2,2), group_elements(2,2,8), i, j, k
+        integer(int32) :: q, x, Id(2,2), R(2,2), P(2,2), result(2,2), group_elements(2,2,8), i, j, k, n_x, n_y
 
         ! Allocate momentum phases array
         if (allocated(momentum_phase)) deallocate(momentum_phase)
@@ -113,6 +116,19 @@ module D4_loops
                     "Product of group elements not found in list of group elements"
                     error stop
                 endif
+            enddo
+        enddo
+
+        ! Allocate winding phase factor storage array
+        if (allocated(winding_phase_factor)) deallocate(winding_phase_factor)
+        allocate(winding_phase_factor(0:NCOL-1, 0:NCOL-1))
+
+        ! Calculate winding phase factors
+        do n_y = 0, NCOL-1
+            do n_x = 0, NCOL-1
+                winding_phase_factor(n_x, n_y) = exp_phase(&
+                    -2.0_real64 * PI * real(n_x, kind=real64) / real(NCOL, kind=real64) &
+                )
             enddo
         enddo
     end subroutine
@@ -346,6 +362,12 @@ module D4_loops
             endif
         enddo
     end function
+
+    ! Calculate zero-momentum glueball-winding loops for given loop set
+
+    ! Calculate all zero-momentum torelon x-winding loops for given loop set
+
+    ! Calculate all nonzero-momentum torelon x-winding loops for given loop set
 
 
     ! --------------------------------------- Setup loops class member -------------------------------------- !

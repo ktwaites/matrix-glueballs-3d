@@ -23,8 +23,6 @@ module D4_states
         type(loop_length), allocatable :: loop_members(:) ! Loop classes belonging to state
         integer(int32) :: number_of_distinct_loops ! Number of sets of distinct loops in given loop_length members given to state
         integer(int32) :: number_of_operators ! Number of operators projecting onto this state in the calculation
-        integer(int32) :: winding(2) ! Winding coefficient of state
-        complex(real64), allocatable :: winding_phase_factor(:,:) ! Winding phase factors of state. Shape: (0:NCOL-1, 0:NCOL-1)
 
         ! Measurement variables
         integer(int32) :: operator_index ! Index of operator being calculated during measurement stage
@@ -35,9 +33,6 @@ module D4_states
         contains
             ! Check loop classes provided are valid and get number of distinct loops
             procedure :: validate_loops
-
-            ! Calculate winding phase factors of state
-            procedure :: get_winding_phase_factors
 
             ! Allocate variables used in calculation
             procedure :: allocate_measurement_arrays
@@ -182,32 +177,6 @@ module D4_states
 
         ! Get total number of distinct loops across all loop types
         state%number_of_distinct_loops = sum(number_of_distinct_loops)
-    end subroutine
-
-    ! Allocate and calculate winding phase factors for state
-    subroutine get_winding_phase_factors(state)
-        implicit none
-        class(D4_state), intent(inout) :: state
-
-        integer(int32) :: n_x, n_y
-
-        ! Allocate winding phase factor storage array
-        if (allocated(state%winding_phase_factor)) deallocate(state%winding_phase_factor)
-        allocate(state%winding_phase_factor(0:NCOL-1, 0:NCOL-1))
-
-        ! Calculate winding phase factors
-        if (all(state%winding == [0, 0])) then
-            state%winding_phase_factor = cmplx(1.0_real64, 0.0_real64, kind=real64)
-        else
-            do n_y = 0, NCOL-1
-                do n_x = 0, NCOL-1
-                    state%winding_phase_factor(n_x, n_y) = exp_phase(&
-                        -2.0_real64 * PI * real(state%winding(1) * n_x + state%winding(2) * n_y, kind=real64) &
-                        / real(NCOL, kind=real64) &
-                    )
-                enddo
-            enddo
-        endif
     end subroutine
 
     ! Allocate arrays storing operators, vevs and correlation matrix
@@ -490,10 +459,6 @@ module D4_states
         ! Find how many operators contribute to this state by counting the number of TRUE values in the operator_contributes array
         glueball%number_of_operators = count(glueball%operator_contributes)
 
-        ! Define glueball winding as (0,0) and get phase factors
-        glueball%winding = [0, 0]
-        call glueball%get_winding_phase_factors()
-
         ! Reset operator_index ready for first measurement
         glueball%operator_index = 1
         call glueball%reset_operators()
@@ -720,10 +685,6 @@ module D4_states
 
         ! Find how many operators contribute to this state by counting the number of TRUE values in the operator_contributes array
         glueball%number_of_operators = count(glueball%operator_contributes)
-
-        ! Define glueball winding as (0,0) and get phase factors
-        glueball%winding = [0, 0]
-        call glueball%get_winding_phase_factors()
 
         ! Reset operator_index ready for first measurement
         glueball%operator_index = 1
