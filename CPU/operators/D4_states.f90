@@ -1,5 +1,5 @@
 module D4_states
-    use mpi_f08
+    use mpi_procedures
     use matrix_glueball_3d_parameters
     use elementary_functions, only: exp_phase
     use D4_loops, only: loop_length
@@ -26,7 +26,8 @@ module D4_states
         integer(int32) :: number_of_operators ! Number of operators projecting onto this state in the calculation
 
         ! MPI variables
-        integer(int32) :: my_t_start, my_t_stop, my_rank
+        type(mpi_status), allocatable :: recv_status(:), send_status(:)
+        type(mpi_request), allocatable :: recv_request(:), send_request(:)
 
         ! Measurement variables
         integer(int32) :: operator_index ! Index of operator being calculated during measurement stage
@@ -48,7 +49,7 @@ module D4_states
             procedure :: send_operators
 
             ! Recieve operators on master rank from all worker ranks
-            procedure :: recieve_operators
+            procedure :: recv_operators
 
             ! Add operator measurement to vevs
             procedure :: update_vevs
@@ -255,7 +256,7 @@ module D4_states
         if (equal_vertex_count) then
             write(*, '(a, 4x, a)') "[Error][validate_loops]", &
             "Two instances of loop_length cannot have the same number of vertices"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Get total number of distinct loops across all loop types
@@ -263,65 +264,30 @@ module D4_states
     end subroutine
 
     ! Allocate arrays storing operators, vevs and correlation matrix
-    subroutine allocate_measurement_arrays(state, my_rank, my_t_start, my_t_stop)
+    subroutine allocate_measurement_arrays(state)
         implicit none
         class(D4_state), intent(inout) :: state
-        integer(int32), intent(in), optional :: my_rank, my_t_start, my_t_stop
 
-        logical :: allocate_operators, allocate_measurments
-
-        ! By default, assume this is a non-MPI program, and so allocate all arrays
-        if (present(my_rank)) then
-            allocate_operators = (my_rank /= 0)
-            allocate_measurments = (my_rank == 0)
-
-            ! Check t_start and t_stop variables have been provided if this is not the master rank
-            if (allocate_operators) then
-                if (.not. present(my_t_start)) then
-                    write(*, '(a, 4x, a)') "[Error][allocate_measurement_arrays]", &
-                    "my_t_start must be provided when my_rank /= 0"
-                    error stop
-                endif
-                if (.not. present(my_t_stop)) then
-                    write(*, '(a, 4x, a)') "[Error][allocate_measurement_arrays]", &
-                    "my_t_stop must be provided when my_rank /= 0"
-                    error stop
-                endif
-            endif
-
-            ! Assign t_start and t_stop based on rank
-            if (my_rank == 0) then
-                state%my_t_start = 1
-                state%my_t_stop = LT
-            else
-                state%my_t_start = my_t_start
-                state%my_t_stop = my_t_stop
-            endif
-
-            ! Assign my_rank variable
-            state%my_rank = my_rank
-        else
-            allocate_operators = .true.
-            allocate_measurments = .true.
-
-            ! Assign t_start and t_stop as whole lattice
-            state%my_t_start = 1
-            state%my_t_stop = LT
-
-            ! Assign my_rank as 0
-            state%my_rank = 0
-        endif
-
-        ! Allocate all storage variables
-        if (allocate_operators) then
-            allocate(state%operators(2, state%number_of_operators, my_t_start:my_t_stop))
-        endif
-        if (allocate_measurments) then
-            allocate(state%vevs(2, state%number_of_operators, NUM_BINS), &
+        ! Allocate all measurement arrays
+        if (my_rank == 0) then
+            ! Measurement storage arrays
+            allocate(state%operators(2, state%number_of_operators, LT), &
+            state%vevs(2, state%number_of_operators, NUM_BINS), &
             state%corr_matrix(2, state%number_of_operators, state%number_of_operators, &
             0:MAX_DELTA_T, NUM_BINS))
+            state%operators = cmplx(0.0_real64, 0.0_real64, kind=real64)
             state%vevs = cmplx(0.0_real64, 0.0_real64, kind=real64)
             state%corr_matrix = cmplx(0.0_real64, 0.0_real64, kind=real64)
+
+            ! MPI communication arrays
+            allocate(state%recv_status(LT), state%recv_request(LT))
+        else
+            ! Measurement storage arrays
+            state%operators = cmplx(0.0_real64, 0.0_real64, kind=real64)
+            allocate(state%operators(2, state%number_of_operators, my_t_start:my_t_stop))
+
+            ! MPI communication arrays
+            allocate(state%send_status(my_t_start : my_t_stop), state%send_request(my_t_start : my_t_stop))
         endif
     end subroutine
 
@@ -334,7 +300,7 @@ module D4_states
         if (state%operator_index > state%number_of_operators + 1) then
             write(*, '(a, 4x, a)') "[Error][reset_operators]", &
             "operator_index out of bounds, making previous measurment void"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Reset operator_index and operators
@@ -343,18 +309,16 @@ module D4_states
     end subroutine
 
     ! Send operators from worker rank to master rank
-    subroutine send_operators(state, t, send_request, mpierr)
+    subroutine send_operators(state, t)
         implicit none
         class(D4_state), intent(inout) :: state
         integer(int32), intent(in) :: t
-        type(mpi_request), intent(inout) :: send_request(state%my_t_start : state%my_t_stop)
-        integer(int32), intent(out) :: mpierr
 
         ! Check send request is called on worker rank
-        if (state%my_rank == 0) then
+        if (my_rank == 0) then
             write(*, '(a, 4x, a)') "[Error][send_operators]", &
             "Cannot send operators on master rank"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Send operators to master rank (with tag t)
@@ -365,15 +329,39 @@ module D4_states
             0, &
             t, &
             mpi_comm_world, &
-            send_request(t), &
+            state%send_request(t), &
             mpierr &
         )
     end subroutine
 
     ! Recieve operators on master rank from worker rank
-    subroutine recieve_operators(state)
+    subroutine recv_operators(state)
         implicit none
         class(D4_state), intent(inout) :: state
+
+        integer(int32) :: t
+
+        ! Check recieve request is called on master rank
+        if (my_rank /= 0) then
+            write(*, '(a, 4x, a)') "[Error][recv_operators]", &
+            "Cannot recieve operators on worker rank"
+            call mpi_abort(mpi_comm_world, 1, mpierr)
+        endif
+
+        ! Recieve operators from all ranks
+        do t = 1, LT
+            ! Recieve operators (with tag t)
+            call mpi_irecv(&
+                state%operators(:, :, t), &
+                2 * state%number_of_operators, &
+                mpi_complex16, &
+                0, &
+                t, &
+                mpi_comm_world, &
+                state%recv_request(t), &
+                mpierr &
+            )
+        enddo
     end subroutine
 
     ! Update vevs with most recent operator measurement
@@ -383,17 +371,17 @@ module D4_states
         integer(int32), intent(in) :: bin_index
 
         ! Check function is being called on image with all operators
-        if (state%my_rank /= 0) then
+        if (my_rank /= 0) then
             write(*, '(a, 4x, a)') "[Error][update_vevs]", &
             "Must be called on image with t_start = 1 and t_stop = LT"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Check bin_index is valid
         if (bin_index < 1 .or. bin_index > NUM_BINS) then
             write(*, '(a, 4x, a)') "[Error][update_vevs]", &
             "Invalid bin index passed"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Update vevs by summing over all time slices
@@ -409,17 +397,17 @@ module D4_states
         integer(int32) :: operator_index1, operator_index2, delta_t, component
 
         ! Check function is being called on image with all operators
-        if (state%my_rank /= 0) then
+        if (my_rank /= 0) then
             write(*, '(a, 4x, a)') "[Error][update_vevs]", &
             "Must be called on image with t_start = 1 and t_stop = LT"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Check bin_index is valid
         if (bin_index < 1 .or. bin_index > NUM_BINS) then
             write(*, '(a, 4x, a)') "[Error][update_vevs]", &
             "Invalid bin index passed"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Update correlation matrix by summing over time slices
@@ -445,7 +433,7 @@ module D4_states
         class(D4_state), intent(inout) :: state
 
         ! Check this function is being called on the master rank
-        if (state%my_rank /= 0) then
+        if (my_rank /= 0) then
             write(*, '(a, 4x, a)') "[Warning][output_results]", &
             "Results must be outputted from the master rank"
             return
@@ -566,7 +554,7 @@ module D4_states
             case default
                 write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_1d_irrep_sym_coeff]", &
                 "Invalid parity:", glueball%parity
-                error stop
+                call mpi_abort(mpi_comm_world, 1, mpierr)
             end select
         case(2)
             select case (glueball%parity)
@@ -577,12 +565,12 @@ module D4_states
             case default
                 write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_1d_irrep_sym_coeff]", &
                 "Invalid parity:", glueball%parity
-                error stop
+                call mpi_abort(mpi_comm_world, 1, mpierr)
             end select
         case default
             write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_1d_irrep_sym_coeff]", &
             "Invalid spin:", glueball%spin
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         end select
     end subroutine
 
@@ -651,7 +639,7 @@ module D4_states
                         ) then
                         write(*, '(a, 4x, a)') "[Error][get_D4_glueball_1d_irrep_loop_coeff]", &
                         "distinct loop index must be in the range [1, <number of distinct loops>]"
-                        error stop
+                        call mpi_abort(mpi_comm_world, 1, mpierr)
                     endif
 
                     ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
@@ -668,12 +656,11 @@ module D4_states
     end subroutine
 
     ! Initialise glueball state
-    subroutine init_D4_glueball_1d_irrep_state(glueball, J, P, loop_members, my_rank)
+    subroutine init_D4_glueball_1d_irrep_state(glueball, J, P, loop_members)
         implicit none
         class(glueball_state_1d_irrep), intent(inout) :: glueball
         integer(int32), intent(in) :: J, P
         class(loop_length), intent(in) :: loop_members(:)
-        integer(int32), intent(in), optional :: my_rank
 
         character(len=15) :: file_spin, file_parity
 
@@ -681,12 +668,12 @@ module D4_states
         if (J /= 0 .and. J /= 2) then
             write(*, '(a, 4x, a)') "[Error][init_D4_glueball_1d_irrep_state]", &
             "Glueball spin for 1d irrep state must be J = 0, 2"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
         if (P /= 1 .and. P /= -1) then
             write(*, '(a, 4x, a)') "[Error][init_D4_glueball_1d_irrep_state]", &
             "Glueball parity must be P = +1, -1"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Check if any loop members have the same number of vertices and reject if they do
@@ -708,7 +695,7 @@ module D4_states
         case default
             write(*, '(a, 4x, a)') "[Error][init_D4_glueball_1d_irrep_state]", &
             "Glueball parity must be P = +1, -1"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         end select
         glueball%identifier = 'glueball_J' // trim(file_spin) // trim(file_parity) // 'q0'
 
@@ -736,7 +723,7 @@ module D4_states
         call glueball%reset_operators()
 
         ! Allocate all storage variables
-        call glueball%allocate_measurement_arrays(my_rank)
+        call glueball%allocate_measurement_arrays()
     end subroutine
 
     ! Calculate the glueball (w=(0,0)) operator given from a given set of loops
@@ -796,7 +783,7 @@ module D4_states
         case default
             write(*, '(a, 4x, a, 2x, i0)') "[Error][get_D4_glueball_2d_irrep_sym_coeff]", &
             "Invalid parity:", glueball%parity
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         end select
     end subroutine
 
@@ -866,7 +853,7 @@ module D4_states
                         ) then
                         write(*, '(a, 4x, a)') "[Error][get_D4_glueball_2d_irrep_loop_coeff]", &
                         "distinct loop index must be in the range [1, <number of distinct loops>]"
-                        error stop
+                        call mpi_abort(mpi_comm_world, 1, mpierr)
                     endif
 
                     ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
@@ -883,19 +870,18 @@ module D4_states
     end subroutine
 
     ! Initialise glueball state
-    subroutine init_D4_glueball_2d_irrep_state(glueball, P, loop_members, my_rank)
+    subroutine init_D4_glueball_2d_irrep_state(glueball, P, loop_members)
         implicit none
         class(glueball_state_2d_irrep), intent(inout) :: glueball
         integer(int32), intent(in) :: P
         class(loop_length), intent(in) :: loop_members(:)
-        integer(int32), intent(in), optional :: my_rank
         character(len=15) :: file_parity
 
         ! Check given parity is valid
         if (P /= 1 .and. P /= -1) then
             write(*, '(a, 4x, a)') "[Error][init_D4_glueball_2d_irrep_state]", &
             "Glueball parity must be P = +1, -1"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Check if any loop members have the same number of vertices and reject if they do
@@ -915,7 +901,7 @@ module D4_states
         case default
             write(*, '(a, 4x, a)') "[Error][init_D4_glueball_2d_irrep_state]", &
             "Glueball parity must be P = +1, -1"
-            error stop
+            call mpi_abort(mpi_comm_world, 1, mpierr)
         end select
         glueball%identifier = 'glueball_J1' // trim(file_parity) // 'q0'
 
@@ -943,7 +929,7 @@ module D4_states
         call glueball%reset_operators()
 
         ! Allocate all measurement arrays
-        call glueball%allocate_measurement_arrays(my_rank)
+        call glueball%allocate_measurement_arrays()
     end subroutine
 
     ! Calculate the glueball (w=(0,0)) operator given from a given set of loops
