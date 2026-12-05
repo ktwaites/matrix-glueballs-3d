@@ -48,6 +48,9 @@ module D4_states
 
             ! Add operator measurement to correlation matrix
             procedure :: update_corr_matrix
+
+            ! Output vevs and correlation matrix at end of calculation
+            procedure :: output_results
     end type
 
     ! Sub-class of D4_state for states where a single operator can be constructed from a set of symmetry transformations of a given loop
@@ -333,7 +336,7 @@ module D4_states
         integer(int32), intent(in) :: bin_index
 
         ! Check function is being called on image with all operators
-        if (state%my_t_start /= 1 .or. state%my_t_stop /= LT) then
+        if (.not. (state%my_t_start == 1 .and. state%my_t_stop == LT)) then
             write(*, '(a, 4x, a)') "[Error][update_vevs]", &
             "Must be called on image with t_start = 1 and t_stop = LT"
             error stop
@@ -359,7 +362,7 @@ module D4_states
         integer(int32) :: operator_index1, operator_index2, delta_t, component
 
         ! Check function is being called on image with all operators
-        if (state%my_t_start /= 1 .or. state%my_t_stop /= LT) then
+        if (.not. (state%my_t_start == 1 .and. state%my_t_stop == LT)) then
             write(*, '(a, 4x, a)') "[Error][update_vevs]", &
             "Must be called on image with t_start = 1 and t_stop = LT"
             error stop
@@ -387,6 +390,63 @@ module D4_states
                 delta_t&
             )
         enddo
+    end subroutine
+
+    ! Output vevs and correlation matrix at end of calculation
+    subroutine output_results(state)
+        implicit none
+        class(D4_state), intent(inout) :: state
+
+        ! Check this function is being called on the master rank
+        if (.not. (state%my_t_start == 1 .and. state%my_t_stop == LT)) then
+            write(*, '(a, 4x, a)') "[Warning][output_results]", &
+            "Results must be outputted from the master rank"
+            return
+        endif
+
+        ! Open new vevs file
+        open(&
+            10, &
+            file=trim(state%identifier) // '_vevs.dat', &
+            form='unformatted', &
+            access='stream', &
+            status='new', &
+            action='write'&
+        )
+
+        ! Write dimensions to file
+        write(10) size(state%vevs, dim=1)
+        write(10) size(state%vevs, dim=2)
+        write(10) size(state%vevs, dim=3)
+
+        ! Write vevs to file
+        write(10) state%vevs
+
+        ! Close vevs file
+        close(10)
+
+        ! Open new correlation matrix file
+        open(&
+            10, &
+            file=trim(state%identifier) // '_corr_matrix.dat', &
+            form='unformatted', &
+            access='stream', &
+            status='new', &
+            action='write'&
+        )
+
+        ! Write dimensions to file
+        write(10) size(state%corr_matrix, dim=1)
+        write(10) size(state%corr_matrix, dim=2)
+        write(10) size(state%corr_matrix, dim=3)
+        write(10) size(state%corr_matrix, dim=4)
+        write(10) size(state%corr_matrix, dim=5)
+
+        ! Write correlation matrix to file
+        write(10) state%corr_matrix
+
+        ! Close correlation matrix file
+        close(10)
     end subroutine
 
 
