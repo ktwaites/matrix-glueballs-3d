@@ -1,4 +1,5 @@
 module D4_states
+    use mpi_f08
     use matrix_glueball_3d_parameters
     use elementary_functions, only: exp_phase
     use D4_loops, only: loop_length
@@ -25,7 +26,7 @@ module D4_states
         integer(int32) :: number_of_operators ! Number of operators projecting onto this state in the calculation
 
         ! MPI variables
-        integer(int32) :: my_t_start, my_t_stop
+        integer(int32) :: my_t_start, my_t_stop, my_rank
 
         ! Measurement variables
         integer(int32) :: operator_index ! Index of operator being calculated during measurement stage
@@ -42,6 +43,12 @@ module D4_states
 
             ! Reset measurement variables ready for next measurement
             procedure :: reset_operators
+
+            ! Send operators from worker to master rank
+            procedure :: send_operators
+
+            ! Recieve operators on master rank from all worker ranks
+            procedure :: recieve_operators
 
             ! Add operator measurement to vevs
             procedure :: update_vevs
@@ -290,6 +297,9 @@ module D4_states
                 state%my_t_start = my_t_start
                 state%my_t_stop = my_t_stop
             endif
+
+            ! Assign my_rank variable
+            state%my_rank = my_rank
         else
             allocate_operators = .true.
             allocate_measurments = .true.
@@ -297,6 +307,9 @@ module D4_states
             ! Assign t_start and t_stop as whole lattice
             state%my_t_start = 1
             state%my_t_stop = LT
+
+            ! Assign my_rank as 0
+            state%my_rank = 0
         endif
 
         ! Allocate all storage variables
@@ -329,6 +342,40 @@ module D4_states
         state%operators = 0.0_real64
     end subroutine
 
+    ! Send operators from worker rank to master rank
+    subroutine send_operators(state, t, send_request, mpierr)
+        implicit none
+        class(D4_state), intent(inout) :: state
+        integer(int32), intent(in) :: t
+        type(mpi_request), intent(inout) :: send_request(state%my_t_start : state%my_t_stop)
+        integer(int32), intent(out) :: mpierr
+
+        ! Check send request is called on worker rank
+        if (state%my_rank == 0) then
+            write(*, '(a, 4x, a)') "[Error][send_operators]", &
+            "Cannot send operators on master rank"
+            error stop
+        endif
+
+        ! Send operators to master rank (with tag t)
+        call mpi_isend(&
+            state%operators(1, 1, t), &
+            2 * state%number_of_operators, &
+            mpi_complex16, &
+            0, &
+            t, &
+            mpi_comm_world, &
+            send_request(t), &
+            mpierr &
+        )
+    end subroutine
+
+    ! Recieve operators on master rank from worker rank
+    subroutine recieve_operators(state)
+        implicit none
+        class(D4_state), intent(inout) :: state
+    end subroutine
+
     ! Update vevs with most recent operator measurement
     subroutine update_vevs(state, bin_index)
         implicit none
@@ -336,7 +383,7 @@ module D4_states
         integer(int32), intent(in) :: bin_index
 
         ! Check function is being called on image with all operators
-        if (.not. (state%my_t_start == 1 .and. state%my_t_stop == LT)) then
+        if (state%my_rank /= 0) then
             write(*, '(a, 4x, a)') "[Error][update_vevs]", &
             "Must be called on image with t_start = 1 and t_stop = LT"
             error stop
@@ -362,7 +409,7 @@ module D4_states
         integer(int32) :: operator_index1, operator_index2, delta_t, component
 
         ! Check function is being called on image with all operators
-        if (.not. (state%my_t_start == 1 .and. state%my_t_stop == LT)) then
+        if (state%my_rank /= 0) then
             write(*, '(a, 4x, a)') "[Error][update_vevs]", &
             "Must be called on image with t_start = 1 and t_stop = LT"
             error stop
@@ -398,7 +445,7 @@ module D4_states
         class(D4_state), intent(inout) :: state
 
         ! Check this function is being called on the master rank
-        if (.not. (state%my_t_start == 1 .and. state%my_t_stop == LT)) then
+        if (state%my_rank /= 0) then
             write(*, '(a, 4x, a)') "[Warning][output_results]", &
             "Results must be outputted from the master rank"
             return
