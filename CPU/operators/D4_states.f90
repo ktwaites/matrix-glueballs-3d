@@ -68,7 +68,7 @@ module D4_states
         ! Loops that contribute to the state and their info
         integer(int32), allocatable :: loop_coefficients(:,:,:) ! Symmetry coefficients for each loop, taking into account the intraloop degeneracies. The second index accounts for each possible operator one can form from the loop. Array has shape (8, 2, <number of distinct loops>)
         logical, allocatable :: loop_contributes(:,:,:) ! Flags for whether a given loop should be added to operators for this state. The second index accounts for each possible operator one can form from the loop. Array has shape (8, 2, <number of distinct loops>)
-        logical, allocatable :: operator_contributes(:,:) ! Flags for whether a given set of loops can form an operator that projects onto this state. The first index accounts for each possible operator one can form from the loop. Array has shape (2 <number of distinct loops>)
+        logical, allocatable :: operator_contributes(:,:) ! Flags for whether a given set of loops can form an operator that projects onto this state. The first index accounts for each possible operator one can form from the loop. Array has shape (2, <number of distinct loops>)
 
         contains
             ! Factorise an operator based on the symmetry coefficients and equivalent indices of the operator. This returns a list of integers, that represent the coefficients of the loop symmetry transformations that should be added to construct the operator.
@@ -472,54 +472,34 @@ module D4_states
     ! Inputs:
     !  * glueball: state object containing data on loops, used to sum loop transformations correctly. Also
     !    contains index of which element of operators array result should be saved to (operator_index)
-    !  * phi(0:NCOL-1, 0:NCOL-1, LS, LS, 8): loops calculated from loop_twisted_propagator in loop_length
-    !    class, for every twisted configuration (indices 1 & 2), at every lattice site (indices 3 & 4) and
-    !    for every symmetry transformation (index 5)
-    !  * loop_index: overall index of distinct loop set, phi, being passed into function
+    !  * phi(8): loops calculated from get_glueball_loops in D4_loops module for every symmetry transformation
+    !  * distinct_loop_index: overall index of distinct loop set, phi, being passed into function
     !
     ! Outputs:
     !  * glueball%operators: array is updated with newly calculated operator at the given index with both
     !    Re and Im parts in index 1
     !  * glueball%operator_index: updated and returned ready for the next operator to be calculated
 
-    subroutine get_D4_glueball_1d_irrep_operator(glueball, phi, loop_index)
+    subroutine get_D4_glueball_1d_irrep_operator(glueball, phi, distinct_loop_index)
         implicit none
         class(glueball_state_1d_irrep), intent(inout) :: glueball
-        complex(real64), intent(in) :: phi(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
-        integer(int32) :: loop_index
+        real(real64), intent(in) :: phi(2, 8)
+        integer(int32) :: distinct_loop_index
 
-        complex(real64) :: winding_sum(LS, LS)
-        real(real64) :: lattice_sum(2)
-        integer(int32) :: n_x, n_y, x, y, g
+        integer(int32) :: g
 
         ! Look up whether operator should be calculated
-        if (glueball%operator_contributes(loop_index)) then
+        if (glueball%operator_contributes(distinct_loop_index)) then
             ! Compute operator contribution if loop contributes to operator
             do g = 1, 8
-                if (glueball%loop_contributes(g, loop_index)) then
-                    ! Calculate winding sum
-                    winding_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
-                    do concurrent (n_x = 0:NCOL-1, n_y = 0:NCOL-1)
-                        winding_sum = winding_sum + phi(n_x, n_y, :, :, g)
-                    enddo
-
-                    ! Calculate sum over lattice
-                    lattice_sum = 0.0_real64
-                    do concurrent (x = 1:LS, y = 1:LS)
-                        lattice_sum(1) = lattice_sum(1) + winding_sum(x, y)%re
-                        lattice_sum(2) = lattice_sum(2) + winding_sum(x, y)%im
-                    enddo
-
+                if (glueball%loop_contributes(g, distinct_loop_index)) then
                     ! Add loop contribution to operator with appropriate weighting
                     glueball%operators(:, glueball%operator_index) &
                     = glueball%operators(:, glueball%operator_index) &
-                    + cmplx(&
-                        real(glueball%loop_coefficients(g, loop_index), kind=real64) * lattice_sum, &
-                        0.0_real64, &
-                        kind=real64&
-                    )
+                    + real(glueball%loop_coefficients(g, distinct_loop_index), kind=real64) * phi(:, g)
                 endif
             enddo
+
             ! Update operator_index
             glueball%operator_index = glueball%operator_index + 1
         endif
