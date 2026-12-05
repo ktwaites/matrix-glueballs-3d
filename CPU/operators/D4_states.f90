@@ -24,9 +24,12 @@ module D4_states
         integer(int32) :: number_of_distinct_loops ! Number of sets of distinct loops in given loop_length members given to state
         integer(int32) :: number_of_operators ! Number of operators projecting onto this state in the calculation
 
+        ! MPI variables
+        integer(int32) :: my_t_start, my_t_stop
+
         ! Measurement variables
         integer(int32) :: operator_index ! Index of operator being calculated during measurement stage
-        complex(real64), allocatable :: operators(:,:) ! Operators contributing to the state from the current field configuration
+        complex(real64), allocatable :: operators(:,:,:) ! Operators contributing to the state from the current field configuration
         complex(real64), allocatable :: vevs(:,:,:) ! Vevs of operators contributing to the state
         complex(real64), allocatable :: corr_matrix(:,:,:,:,:) ! Correlation matrix of operators contributing to the state
 
@@ -181,10 +184,10 @@ module D4_states
     end subroutine
 
     ! Allocate arrays storing operators, vevs and correlation matrix
-    subroutine allocate_measurement_arrays(state, my_rank)
+    subroutine allocate_measurement_arrays(state, my_rank, my_t_start, my_t_stop)
         implicit none
         class(D4_state), intent(inout) :: state
-        integer(int32), intent(in), optional :: my_rank
+        integer(int32), intent(in), optional :: my_rank, my_t_start, my_t_stop
 
         logical :: allocate_operators, allocate_measurments
 
@@ -192,6 +195,20 @@ module D4_states
         if (present(my_rank)) then
             allocate_operators = (my_rank /= 0)
             allocate_measurments = (my_rank == 0)
+
+            ! Check t_start and t_stop variables have been provided if this is not the master rank
+            if (allocate_operators) then
+                if (.not. present(my_t_start)) then
+                    write(*, '(a, 4x, a)') "[Error][allocate_measurement_arrays]", &
+                    "my_t_start must be provided when my_rank /= 0"
+                    error stop
+                endif
+                if (.not. present(my_t_stop)) then
+                    write(*, '(a, 4x, a)') "[Error][allocate_measurement_arrays]", &
+                    "my_t_stop must be provided when my_rank /= 0"
+                    error stop
+                endif
+            endif
         else
             allocate_operators = .true.
             allocate_measurments = .true.
@@ -199,7 +216,7 @@ module D4_states
 
         ! Allocate all storage variables
         if (allocate_operators) then
-            allocate(state%operators(2, state%number_of_operators))
+            allocate(state%operators(2, state%number_of_operators, my_t_start:my_t_stop))
         endif
         if (allocate_measurments) then
             allocate(state%vevs(2, state%number_of_operators, NUM_BINS), &
@@ -481,11 +498,11 @@ module D4_states
     !    Re and Im parts in index 1
     !  * glueball%operator_index: updated and returned ready for the next operator to be calculated
 
-    subroutine get_D4_glueball_1d_irrep_operator(glueball, phi, distinct_loop_index)
+    subroutine get_D4_glueball_1d_irrep_operator(glueball, phi, distinct_loop_index, time_slice)
         implicit none
         class(glueball_state_1d_irrep), intent(inout) :: glueball
         real(real64), intent(in) :: phi(2, 8)
-        integer(int32) :: distinct_loop_index
+        integer(int32) :: distinct_loop_index, time_slice
 
         integer(int32) :: g
 
@@ -495,8 +512,8 @@ module D4_states
             do g = 1, 8
                 if (glueball%loop_contributes(g, distinct_loop_index)) then
                     ! Add loop contribution to operator with appropriate weighting
-                    glueball%operators(:, glueball%operator_index) &
-                    = glueball%operators(:, glueball%operator_index) &
+                    glueball%operators(:, glueball%operator_index, time_slice) &
+                    = glueball%operators(:, glueball%operator_index, time_slice) &
                     + real(glueball%loop_coefficients(g, distinct_loop_index), kind=real64) * phi(:, g)
                 endif
             enddo
@@ -688,11 +705,11 @@ module D4_states
     !    Re and Im parts in index 1
     !  * glueball%operator_index: updated and returned ready for the next operator to be calculated
 
-    subroutine get_D4_glueball_2d_irrep_operator(glueball, phi, distinct_loop_index)
+    subroutine get_D4_glueball_2d_irrep_operator(glueball, phi, distinct_loop_index, time_slice)
         implicit none
         class(glueball_state_2d_irrep), intent(inout) :: glueball
         real(real64), intent(in) :: phi(2, 8)
-        integer(int32) :: distinct_loop_index
+        integer(int32) :: distinct_loop_index, time_slice
 
         integer(int32) :: g, i
 
@@ -704,8 +721,8 @@ module D4_states
                 do g = 1, 8
                     if (glueball%loop_contributes(g, i, distinct_loop_index)) then
                         ! Add loop contribution to operator with appropriate weighting
-                        glueball%operators(:, glueball%operator_index) &
-                        = glueball%operators(:, glueball%operator_index) &
+                        glueball%operators(:, glueball%operator_index, time_slice) &
+                        = glueball%operators(:, glueball%operator_index, time_slice) &
                         + real(glueball%loop_coefficients(g, i, distinct_loop_index), kind=real64) * phi(:, g)
                     endif
                 enddo
