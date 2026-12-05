@@ -42,6 +42,12 @@ module D4_states
 
             ! Reset measurement variables ready for next measurement
             procedure :: reset_operators
+
+            ! Add operator measurement to vevs
+            procedure :: update_vevs
+
+            ! Add operator measurement to correlation matrix
+            procedure :: update_corr_matrix
     end type
 
     ! Sub-class of D4_state for states where a single operator can be constructed from a set of symmetry transformations of a given loop
@@ -135,7 +141,70 @@ module D4_states
     type, extends(double_operator_state) :: torelon_momentum_state
     end type
 
+    interface time_slice_average
+        module procedure time_slice_average_single
+        module procedure time_slice_average_double
+        module procedure time_slice_average_double_complex
+    end interface
+
     contains
+
+    ! Compute average of quantity phi defined on each time slice
+    pure function time_slice_average_single(phi, t) result(time_slice_avg)
+        implicit none
+
+        integer, intent(in) :: t
+        real(8), intent(in) :: phi(LT)
+        real(8) :: time_slice_avg
+
+        integer :: s, t_plus_s
+
+        time_slice_avg = 0.0
+        t_plus_s = t
+        do s = 1, LT
+            t_plus_s = mod(t_plus_s, LT) + 1
+            time_slice_avg = time_slice_avg + phi(t_plus_s)*phi(s)
+        enddo
+    end function
+
+    ! Compute average of quantity phi defined on each time slice
+    pure function time_slice_average_double(phi_1, phi_2, t) result(time_slice_avg)
+        implicit none
+
+        integer, intent(in) :: t
+        real(8), intent(in) :: phi_1(LT), phi_2(LT)
+        real(8) :: time_slice_avg
+
+        integer :: s, t_plus_s
+
+        time_slice_avg = 0.0
+        t_plus_s = t
+        do s = 1, LT
+            t_plus_s = mod(t_plus_s, LT) + 1
+            time_slice_avg = time_slice_avg + 0.5d0 * (phi_1(s)*phi_2(t_plus_s) + phi_1(t_plus_s)*phi_2(s))
+        enddo
+    end function
+
+    ! Compute average of complex quantity phi defined on each time slice
+    pure function time_slice_average_double_complex(phi_1, phi_2, t) result(time_slice_avg)
+        implicit none
+
+        integer, intent(in) :: t
+        complex(8), intent(in) :: phi_1(LT), phi_2(LT)
+        complex(8) :: time_slice_avg
+
+        integer :: s, t_plus_s
+
+        time_slice_avg = cmplx(0.0,0.0)
+        t_plus_s = t
+        do s = 1, LT
+            t_plus_s = mod(t_plus_s, LT) + 1
+            time_slice_avg = time_slice_avg + 0.5d0 * ( &
+                phi_1(s) * conjg(phi_2(t_plus_s)) &
+                + phi_1(t_plus_s) * conjg(phi_2(s)) &
+            )
+        enddo
+    end function
 
 
     ! ---------------------------------------- D4_state procedures ----------------------------------------- !
@@ -209,9 +278,22 @@ module D4_states
                     error stop
                 endif
             endif
+
+            ! Assign t_start and t_stop based on rank
+            if (my_rank == 0) then
+                state%my_t_start = 1
+                state%my_t_stop = LT
+            else
+                state%my_t_start = my_t_start
+                state%my_t_stop = my_t_stop
+            endif
         else
             allocate_operators = .true.
             allocate_measurments = .true.
+
+            ! Assign t_start and t_stop as whole lattice
+            state%my_t_start = 1
+            state%my_t_stop = LT
         endif
 
         ! Allocate all storage variables
@@ -222,6 +304,8 @@ module D4_states
             allocate(state%vevs(2, state%number_of_operators, NUM_BINS), &
             state%corr_matrix(2, state%number_of_operators, state%number_of_operators, &
             0:MAX_DELTA_T, NUM_BINS))
+            state%vevs = cmplx(0.0_real64, 0.0_real64, kind=real64)
+            state%corr_matrix = cmplx(0.0_real64, 0.0_real64, kind=real64)
         endif
     end subroutine
 
@@ -240,6 +324,69 @@ module D4_states
         ! Reset operator_index and operators
         state%operator_index = 1
         state%operators = 0.0_real64
+    end subroutine
+
+    ! Update vevs with most recent operator measurement
+    subroutine update_vevs(state, bin_index)
+        implicit none
+        class(D4_state), intent(inout) :: state
+        integer(int32), intent(in) :: bin_index
+
+        ! Check function is being called on image with all operators
+        if (state%my_t_start /= 1 .or. state%my_t_stop /= LT) then
+            write(*, '(a, 4x, a)') "[Error][update_vevs]", &
+            "Must be called on image with t_start = 1 and t_stop = LT"
+            error stop
+        endif
+
+        ! Check bin_index is valid
+        if (bin_index < 1 .or. bin_index > NUM_BINS) then
+            write(*, '(a, 4x, a)') "[Error][update_vevs]", &
+            "Invalid bin index passed"
+            error stop
+        endif
+
+        ! Update vevs by summing over all time slices
+        state%vevs(:, :, bin_index) = state%vevs(:, :, bin_index) + sum(state%operators, dim=3)
+    end subroutine
+
+    ! Update correlation matrix with most recent operator measurement
+    subroutine update_corr_matrix(state, bin_index)
+        implicit none
+        class(D4_state), intent(inout) :: state
+        integer(int32), intent(in) :: bin_index
+
+        integer(int32) :: operator_index1, operator_index2, delta_t, component
+
+        ! Check function is being called on image with all operators
+        if (state%my_t_start /= 1 .or. state%my_t_stop /= LT) then
+            write(*, '(a, 4x, a)') "[Error][update_vevs]", &
+            "Must be called on image with t_start = 1 and t_stop = LT"
+            error stop
+        endif
+
+        ! Check bin_index is valid
+        if (bin_index < 1 .or. bin_index > NUM_BINS) then
+            write(*, '(a, 4x, a)') "[Error][update_vevs]", &
+            "Invalid bin index passed"
+            error stop
+        endif
+
+        ! Update correlation matrix by summing over time slices
+        do concurrent (&
+            operator_index1 = 1:state%number_of_operators, &
+            operator_index2 = 1:state%number_of_operators, &
+            delta_t = 0:MAX_DELTA_T, &
+            component = 1:2&
+            )
+            state%corr_matrix(component, operator_index1, operator_index2, delta_t, bin_index) &
+            = state%corr_matrix(component, operator_index1, operator_index2, delta_t, bin_index) &
+            + time_slice_average(&
+                state%operators(component, operator_index1, :), &
+                state%operators(component, operator_index2, :), &
+                delta_t&
+            )
+        enddo
     end subroutine
 
 
