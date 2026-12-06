@@ -95,7 +95,8 @@ module mpi_procedures
         implicit none
         complex(real32), intent(in) :: gauge_field(NCOL, NCOL, LATTICE_VOLUME, 3)
 
-        complex(real32) :: gauge_field_my_slices(NCOL, NCOL, SLICE_VOLUME, 2, my_t_start : my_t_stop)
+        complex(real32), asynchronous :: &
+        gauge_field_my_slices(NCOL, NCOL, SLICE_VOLUME, 2, my_t_start : my_t_stop)
         integer(int32) :: t, rank
 
         ! Check this has been called on the master rank

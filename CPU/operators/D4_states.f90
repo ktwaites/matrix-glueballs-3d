@@ -311,7 +311,7 @@ module D4_states
     ! Send operators from worker rank to master rank
     subroutine send_operators(state, t)
         implicit none
-        class(D4_state), intent(inout) :: state
+        class(D4_state), intent(inout), asynchronous :: state
         integer(int32), intent(in) :: t
 
         ! Check send request is called on worker rank
@@ -337,7 +337,7 @@ module D4_states
     ! Recieve operators on master rank from worker rank
     subroutine recv_operators(state)
         implicit none
-        class(D4_state), intent(inout) :: state
+        class(D4_state), intent(inout), asynchronous :: state
 
         integer(int32) :: t
 
