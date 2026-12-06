@@ -46,6 +46,52 @@ module D4_loops
 
     contains
 
+    ! Check loop classes used in calculation are valid and get number of distinct loops
+    subroutine validate_loops()
+        implicit none
+
+        integer(int32) :: number_of_loop_types, loop_type, i, j
+        integer(int32), allocatable :: number_of_distinct_loops(:), number_of_vertices(:)
+        logical :: equal_vertex_count
+
+        ! Check all_loops has been allocated
+        if (.not. allocated(all_loops)) then
+            write(*, '(a, 4x, a)') "[Error][validate_loops]", &
+            "all_loops not allocated"
+            error stop
+        endif
+
+        ! Get number of loop types
+        number_of_loop_types = size(all_loops)
+
+        ! Allocate storage for loop data
+        allocate(number_of_distinct_loops(number_of_loop_types), &
+        number_of_vertices(number_of_loop_types))
+
+        ! Get loop data for each loop type
+        do loop_type = 1, number_of_loop_types
+            number_of_distinct_loops(loop_type) = all_loops(loop_type)%get_number_of_distinct_loops()
+            number_of_vertices(loop_type) = all_loops(loop_type)%get_number_of_vertices()
+        enddo
+
+        ! Check if any loop members have the same number of vertices and reject if they do
+        equal_vertex_count = .false.
+        do i = 1, number_of_loop_types
+            do j = i+1, number_of_loop_types
+                if (number_of_vertices(i) == number_of_vertices(j)) then
+                    equal_vertex_count = .true.
+                    exit
+                endif
+            enddo
+            if (equal_vertex_count) exit
+        enddo
+        if (equal_vertex_count) then
+            write(*, '(a, 4x, a)') "[Error][validate_loops]", &
+            "Two instances of loop_length cannot have the same number of vertices"
+            error stop
+        endif
+    end subroutine
+
     ! Setup function for loop calculations
     ! Pre-calculate all momentum phases to be used in momentum sums
     ! Assign D4 group multiplication table elements

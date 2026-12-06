@@ -2,7 +2,7 @@ module D4_states
     use mpi_procedures
     use matrix_glueball_3d_parameters
     use elementary_functions, only: exp_phase
-    use D4_loops, only: loop_length
+    use D4_loops, only: loop_length, all_loops
 
     implicit none
 
@@ -21,9 +21,8 @@ module D4_states
 
         ! Decriptor variables
         character(len=255) :: identifier ! String identifying the state, used when outputting vev and correlation matrix results
-        type(loop_length), allocatable :: loop_members(:) ! Loop classes belonging to state
-        integer(int32) :: number_of_distinct_loops ! Number of sets of distinct loops in given loop_length members given to state
-        integer(int32) :: number_of_operators ! Number of operators projecting onto this state in the calculation
+        integer(int32) :: number_of_distinct_loops = 0 ! Number of sets of distinct loops in given loop_length members given to state
+        integer(int32) :: number_of_operators = 0 ! Number of operators projecting onto this state in the calculation
 
         ! MPI variables
         type(mpi_status), allocatable :: recv_status(:), send_status(:)
@@ -36,8 +35,8 @@ module D4_states
         complex(real64), allocatable :: corr_matrix(:,:,:,:,:) ! Correlation matrix of operators contributing to the state
 
         contains
-            ! Check loop classes provided are valid and get number of distinct loops
-            procedure :: validate_loops
+            ! Get number of distinct loops from all loops used in calculation
+            procedure :: set_number_of_distinct_loops
 
             ! Allocate variables used in calculation
             procedure :: allocate_measurement_arrays
@@ -221,43 +220,23 @@ module D4_states
     ! ---------------------------------------- D4_state procedures ----------------------------------------- !
 
     ! Check loop classes used in calculation are valid and get number of distinct loops
-    subroutine validate_loops(state)
+    subroutine set_number_of_distinct_loops(state)
         implicit none
         class(D4_state), intent(inout) :: state
 
-        integer(int32) :: number_of_loop_types, loop_type, i, j
-        integer(int32), allocatable :: number_of_distinct_loops(:), number_of_vertices(:)
-        logical :: equal_vertex_count
+        integer(int32) :: number_of_loop_types, loop_type
+        integer(int32), allocatable :: number_of_distinct_loops(:)
 
         ! Get number of loop types
-        number_of_loop_types = size(state%loop_members)
+        number_of_loop_types = size(all_loops)
 
         ! Allocate storage for loop data
-        allocate(number_of_distinct_loops(number_of_loop_types), &
-        number_of_vertices(number_of_loop_types))
+        allocate(number_of_distinct_loops(number_of_loop_types))
 
         ! Get loop data for each loop type
         do loop_type = 1, number_of_loop_types
-            number_of_distinct_loops(loop_type) = state%loop_members(loop_type)%get_number_of_distinct_loops()
-            number_of_vertices(loop_type) = state%loop_members(loop_type)%get_number_of_vertices()
+            number_of_distinct_loops(loop_type) = all_loops(loop_type)%get_number_of_distinct_loops()
         enddo
-
-        ! Check if any loop members have the same number of vertices and reject if they do
-        equal_vertex_count = .false.
-        do i = 1, number_of_loop_types
-            do j = i+1, number_of_loop_types
-                if (number_of_vertices(i) == number_of_vertices(j)) then
-                    equal_vertex_count = .true.
-                    exit
-                endif
-            enddo
-            if (equal_vertex_count) exit
-        enddo
-        if (equal_vertex_count) then
-            write(*, '(a, 4x, a)') "[Error][validate_loops]", &
-            "Two instances of loop_length cannot have the same number of vertices"
-            call mpi_abort(mpi_comm_world, 1, mpierr)
-        endif
 
         ! Get total number of distinct loops across all loop types
         state%number_of_distinct_loops = sum(number_of_distinct_loops)
@@ -585,7 +564,7 @@ module D4_states
         logical, allocatable :: distinct_loops(:)
 
         ! Get number of loop types
-        number_of_loop_types = size(glueball%loop_members)
+        number_of_loop_types = size(all_loops)
 
         ! Allocate storage for loop data
         allocate(number_of_distinct_loops(number_of_loop_types), number_of_loops(number_of_loop_types))
@@ -593,16 +572,12 @@ module D4_states
         ! Get loop data for each loop type
         do loop_type = 1, number_of_loop_types
             number_of_distinct_loops(loop_type) &
-            = glueball%loop_members(loop_type)%get_number_of_distinct_loops()
-            number_of_loops(loop_type) = glueball%loop_members(loop_type)%get_number_of_loops()
+            = all_loops(loop_type)%get_number_of_distinct_loops()
+            number_of_loops(loop_type) = all_loops(loop_type)%get_number_of_loops()
         enddo
 
-        ! Check loop_members have been validated
-        if (glueball%number_of_distinct_loops /= sum(number_of_distinct_loops)) then
-            write(*, '(a, 4x, a)') "[Warning][get_D4_glueball_1d_irrep_loop_coeff]", &
-            "Loop classes have not been validated"
-            call glueball%validate_loops()
-        endif
+        ! Set number of distinct loops
+        call glueball%set_number_of_distinct_loops()
 
         ! Allocate loop coefficient array
         if (allocated(glueball%loop_coefficients)) deallocate(glueball%loop_coefficients)
@@ -616,9 +591,9 @@ module D4_states
             allocate(distinct_loop_index(number_of_loops(loop_type)), &
             distinct_loops(number_of_loops(loop_type)), &
             equivalent_index(8, number_of_distinct_loops(loop_type)))
-            distinct_loop_index = glueball%loop_members(loop_type)%get_distinct_loop_index()
-            distinct_loops = glueball%loop_members(loop_type)%get_distinct_loops()
-            equivalent_index = glueball%loop_members(loop_index)%get_equivalent_index()
+            distinct_loop_index = all_loops(loop_type)%get_distinct_loop_index()
+            distinct_loops = all_loops(loop_type)%get_distinct_loops()
+            equivalent_index = all_loops(loop_index)%get_equivalent_index()
 
             ! Iterate over distinct loops in this loop type
             ! loop_index refers to the index of the loop within the loop_length member, so includes degenerate loops. Therefore max(loop_index) >= number_of_distinct_loops(loop_type).
@@ -656,11 +631,10 @@ module D4_states
     end subroutine
 
     ! Initialise glueball state
-    subroutine init_D4_glueball_1d_irrep_state(glueball, J, P, loop_members)
+    subroutine init_D4_glueball_1d_irrep_state(glueball, J, P)
         implicit none
         class(glueball_state_1d_irrep), intent(inout) :: glueball
         integer(int32), intent(in) :: J, P
-        class(loop_length), intent(in) :: loop_members(:)
 
         character(len=15) :: file_spin, file_parity
 
@@ -676,10 +650,8 @@ module D4_states
             call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
-        ! Check if any loop members have the same number of vertices and reject if they do
-        allocate(glueball%loop_members(size(loop_members)))
-        glueball%loop_members = loop_members
-        call glueball%validate_loops()
+        ! Set number of distinct loops
+        call glueball%set_number_of_distinct_loops()
         
         ! Assign spin and parity to glueball state
         glueball%spin = J
@@ -798,7 +770,7 @@ module D4_states
         logical, allocatable :: distinct_loops(:)
 
         ! Get number of loop types
-        number_of_loop_types = size(glueball%loop_members)
+        number_of_loop_types = size(all_loops)
 
         ! Allocate storage for loop data
         allocate(number_of_distinct_loops(number_of_loop_types), &
@@ -807,16 +779,12 @@ module D4_states
         ! Get loop data for each loop type
         do loop_type = 1, number_of_loop_types
             number_of_distinct_loops(loop_type) &
-            = glueball%loop_members(loop_type)%get_number_of_distinct_loops()
-            number_of_loops(loop_type) = glueball%loop_members(loop_type)%get_number_of_loops()
+            = all_loops(loop_type)%get_number_of_distinct_loops()
+            number_of_loops(loop_type) = all_loops(loop_type)%get_number_of_loops()
         enddo
 
-        ! Check loop_members have been validated
-        if (glueball%number_of_distinct_loops /= sum(number_of_distinct_loops)) then
-            write(*, '(a, 4x, a)') "[Warning][get_D4_glueball_2d_irrep_loop_coeff]", &
-            "Loop classes have not been validated"
-            call glueball%validate_loops()
-        endif
+        ! Set number of distinct loops
+        call glueball%set_number_of_distinct_loops()
 
         ! Allocate loop coefficient array
         if (allocated(glueball%loop_coefficients)) deallocate(glueball%loop_coefficients)
@@ -830,9 +798,9 @@ module D4_states
             allocate(distinct_loop_index(number_of_loops(loop_type)), &
             distinct_loops(number_of_loops(loop_type)), &
             equivalent_index(8, number_of_distinct_loops(loop_type)))
-            distinct_loop_index = glueball%loop_members(loop_type)%get_distinct_loop_index()
-            distinct_loops = glueball%loop_members(loop_type)%get_distinct_loops()
-            equivalent_index = glueball%loop_members(loop_index)%get_equivalent_index()
+            distinct_loop_index = all_loops(loop_type)%get_distinct_loop_index()
+            distinct_loops = all_loops(loop_type)%get_distinct_loops()
+            equivalent_index = all_loops(loop_index)%get_equivalent_index()
 
             ! Iterate over distinct loops in this loop type
             ! loop_index refers to the index of the loop within the loop_length member, so includes degenerate loops. Therefore max(loop_index) >= number_of_distinct_loops(loop_type).
@@ -870,11 +838,10 @@ module D4_states
     end subroutine
 
     ! Initialise glueball state
-    subroutine init_D4_glueball_2d_irrep_state(glueball, P, loop_members)
+    subroutine init_D4_glueball_2d_irrep_state(glueball, P)
         implicit none
         class(glueball_state_2d_irrep), intent(inout) :: glueball
         integer(int32), intent(in) :: P
-        class(loop_length), intent(in) :: loop_members(:)
         character(len=15) :: file_parity
 
         ! Check given parity is valid
@@ -884,10 +851,8 @@ module D4_states
             call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
-        ! Check if any loop members have the same number of vertices and reject if they do
-        allocate(glueball%loop_members(size(loop_members)))
-        glueball%loop_members = loop_members
-        call glueball%validate_loops()
+        ! Set number of distinct loops
+        call glueball%set_number_of_distinct_loops()
         
         ! Assign parity to glueball state
         glueball%parity = P
