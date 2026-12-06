@@ -9,7 +9,6 @@ module mpi_procedures
     type(mpi_status), allocatable :: send_status_config(:)
     type(mpi_request) :: recv_request_config
     type(mpi_request), allocatable :: send_request_config(:)
-    logical :: all_measurements_complete
 
     contains
 
