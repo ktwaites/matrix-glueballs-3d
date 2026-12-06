@@ -179,6 +179,92 @@ module D4_loops
         enddo
     end subroutine
 
+    ! Allocate and setup all loops with given number of vertices
+    subroutine initialise_all_loops(max_number_of_vertices, load_info)
+        implicit none
+        integer, intent(in) :: max_number_of_vertices
+        logical, intent(in), optional :: load_info
+
+        integer(int32) :: points_per_axis, number_of_vertices, number_of_loops
+        integer(int32) :: loop_index, vertex, remaining_index
+        integer(int32) :: load_error
+        character(len=32) :: loop_set_name
+        integer(int32), allocatable :: vertex_coordinates(:,:,:)
+        logical :: load_info_
+
+        ! By default, create new loop data
+        if (present(load_info)) then
+            load_info_ = load_info
+        else
+            load_info_ = .false.
+        endif
+
+        ! Verify lattice has positive extent
+        if (LS <= 0) then
+            write(*, '(a, 4x, a)') "[Error]{initialise_all_loops]", &
+            'lattice size must be positive'
+            error stop
+        endif
+
+        ! Set number of lattice points each vertex explores along each coordinate axis
+        points_per_axis = 1 + LS/2
+
+        ! Check the largest loop count before allocating any coordinate arrays.
+        ! Each additional vertex contributes one factor of points_per_axis per axis.
+        number_of_loops = 1
+        do number_of_vertices = 2, max_number_of_vertices
+            if (number_of_loops > huge(number_of_loops) / points_per_axis / points_per_axis) then
+                write(*, '(a, 4x, a)') "[Error][initialise_all_loops]", &
+                'loop count exceeds integer range'
+            endif
+            number_of_loops = number_of_loops * points_per_axis * points_per_axis
+        enddo
+
+        allocate(all_loops(max_number_of_vertices))
+        do number_of_vertices = max_number_of_vertices, 1, -1
+            ! Allocate vertex_coordinates to contain coordinates of all loops
+            allocate(vertex_coordinates(2, number_of_vertices, number_of_loops))
+
+            ! Read each zero-based index as digits in base points_per_axis.
+            ! The x coordinate varies fastest, then y, then the next vertex.
+            ! The digits of remaining_index in base points_per_axis are unique, and completely cover the basis of lattice points that are desired.
+            do loop_index = 1, number_of_loops
+                vertex_coordinates(:, 1, loop_index) = 0
+                remaining_index = loop_index - 1
+                do vertex = 2, number_of_vertices
+                    vertex_coordinates(1, vertex, loop_index) = mod(remaining_index, points_per_axis)
+                    remaining_index = remaining_index / points_per_axis
+                    vertex_coordinates(2, vertex, loop_index) = mod(remaining_index, points_per_axis)
+                    remaining_index = remaining_index / points_per_axis
+                enddo
+            enddo
+
+            ! Define loop set name
+            write(loop_set_name, '(a,i0,a)') 'all_loops_', number_of_vertices, '_vertices'
+
+            ! Initialise loop with vertex coordinates found
+            call all_loops(number_of_vertices)%init(&
+                loop_set_name, &
+                load_info=load_info_, &
+                vertex_coords=vertex_coordinates, &
+                ierr=load_error &
+            )
+
+            ! If loop data was intended to be loaded and was not, throw an error
+            if (load_info_ .and. load_error /= 0) then
+                write(*, '(a, 4x, a, a)') "[Error][initialise_all_loops]", &
+                "Failed to load loop info for ", trim(loop_set_name)
+                error stop
+            endif
+
+            ! Deallocate vertex coordinates ready for next length loops
+            deallocate(vertex_coordinates)
+
+            ! The next length has one fewer free vertex.
+            number_of_loops = number_of_loops / points_per_axis / points_per_axis
+        enddo
+    end subroutine
+
     ! ------------------------------------- Calculate matrix operators ------------------------------------- !
     !
     ! An operator with a given set of symmetry transformation coefficients {c_g}, with a given winding w and
