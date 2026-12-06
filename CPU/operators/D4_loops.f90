@@ -39,6 +39,11 @@ module D4_loops
             procedure :: get_distinct_loops
             procedure :: get_distinct_loop_index
             procedure :: get_equivalent_index
+            procedure :: is_distinct
+
+            procedure :: get_glueball_loops
+            procedure :: get_torelon_loops
+            procedure :: get_torelon_momentum_loops
     end type
 
     ! Variables for calculation of all loops
@@ -496,16 +501,26 @@ module D4_loops
     end function
 
     ! Calculate zero-momentum glueball-winding loops for given loop set
-    function get_glueball_loops(loops, distinct_loop_index, loop) result(glueball_loops)
+    function get_glueball_loops(loops, loop_index, loop) result(glueball_loops)
         implicit none
         class(loop_length), intent(inout) :: loops
-        integer(int32), intent(in) :: distinct_loop_index
+        integer(int32), intent(in) :: loop_index
         complex(real64), intent(in) :: loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
         complex(real64) :: glueball_loops(2, 8)
 
-        integer(int32) :: n_x, n_y, x, y, g
+        integer(int32) :: n_x, n_y, x, y, g, distinct_loop_index
         complex(real64) :: winding_sum(LS, LS)
         real(real64) :: lattice_sum(2)
+
+        ! Get distinct loop index
+        distinct_loop_index = loops%distinct_loop_index(loop_index)
+
+        ! Check this is a distinct loop
+        if (distinct_loop_index == 0) then
+            write(*, '(a, 4x, a)') "[Error][get_glueball_loops]", &
+            "loop_index provided is not a distinct loop"
+            error stop
+        endif
 
         ! Calculate all independant loops in the given set
         do g = 1, 8
@@ -533,16 +548,26 @@ module D4_loops
     end function
 
     ! Calculate all zero-momentum torelon x-winding loops for given loop set
-    function get_torelon_loops(loops, distinct_loop_index, loop) result(torelon_loops)
+    function get_torelon_loops(loops, loop_index, loop) result(torelon_loops)
         implicit none
         class(loop_length), intent(inout) :: loops
-        integer(int32), intent(in) :: distinct_loop_index
+        integer(int32), intent(in) :: loop_index
         complex(real64), intent(in) :: loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
         complex(real64) :: torelon_loops(2, 8)
 
-        integer(int32) :: n_x, n_y, x, y, g
+        integer(int32) :: n_x, n_y, x, y, g, distinct_loop_index
         complex(real64) :: winding_sum(LS, LS)
         real(real64) :: lattice_sum(2)
+
+        ! Get distinct loop index
+        distinct_loop_index = loops%distinct_loop_index(loop_index)
+
+        ! Check this is a distinct loop
+        if (distinct_loop_index == 0) then
+            write(*, '(a, 4x, a)') "[Error][get_glueball_loops]", &
+            "loop_index provided is not a distinct loop"
+            error stop
+        endif
 
         ! Calculate all independant loops in the given set
         do g = 1, 8
@@ -570,17 +595,27 @@ module D4_loops
     end function
 
     ! Calculate all nonzero-momentum torelon x-winding loops for given loop set
-    function get_torelon_momentum_loops(loops, distinct_loop_index, loop, momentum) &
+    function get_torelon_momentum_loops(loops, loop_index, loop, momentum) &
         result(torelon_momentum_loops)
         implicit none
         class(loop_length), intent(inout) :: loops
-        integer(int32), intent(in) :: distinct_loop_index, momentum
+        integer(int32), intent(in) :: loop_index, momentum
         complex(real64), intent(in) :: loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
         complex(real64) :: torelon_momentum_loops(2, 8)
 
-        integer(int32) :: n_x, n_y, x, y, g
+        integer(int32) :: n_x, n_y, x, y, g, distinct_loop_index
         complex(real64) :: winding_sum(LS, LS)
         complex(real64) :: lattice_sum(2)
+
+        ! Get distinct loop index
+        distinct_loop_index = loops%distinct_loop_index(loop_index)
+
+        ! Check this is a distinct loop
+        if (distinct_loop_index == 0) then
+            write(*, '(a, 4x, a)') "[Error][get_glueball_loops]", &
+            "loop_index provided is not a distinct loop"
+            error stop
+        endif
 
         ! Calculate all independant loops in the given set
         do g = 1, 8
@@ -722,8 +757,10 @@ module D4_loops
             return
         endif
 
+        ! Assign read data to loops
         loops%number_of_vertices = nvertices
         loops%number_of_loops = nloops
+        loops%number_of_distinct_loops = count(distinct)
         call move_alloc(coordinates, loops%vertex_coordinates)
         call move_alloc(distinct, loops%distinct_loops)
         call move_alloc(mapping, loops%distinct_loop_index)
@@ -975,6 +1012,16 @@ module D4_loops
         endif
         values = loops%equivalent_index
     end function get_equivalent_index
+
+    ! Determine if a loop, given by a given loop index, is distinct
+    function is_distinct(loops, loop_index)
+        implicit none
+        class(loop_length), intent(inout) :: loops
+        integer(int32), intent(in) :: loop_index
+        logical :: is_distinct
+
+        is_distinct = loops%distinct_loops(loop_index)
+    end function is_distinct
 
 
     ! ------------------------------------------ Loop degeneracies ------------------------------------------ !

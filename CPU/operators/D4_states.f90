@@ -331,7 +331,7 @@ module D4_states
         do t = 1, LT
             ! Recieve operators (with tag t)
             call mpi_irecv(&
-                state%operators(:, :, t), &
+                state%operators(1, 1, t), &
                 2 * state%number_of_operators, &
                 mpi_complex16, &
                 0, &
@@ -714,7 +714,7 @@ module D4_states
     subroutine get_D4_glueball_1d_irrep_operator(glueball, phi, distinct_loop_index, time_slice)
         implicit none
         class(glueball_state_1d_irrep), intent(inout) :: glueball
-        real(real64), intent(in) :: phi(2, 8)
+        complex(real64), intent(in) :: phi(2, 8)
         integer(int32) :: distinct_loop_index, time_slice
 
         integer(int32) :: g
@@ -727,7 +727,8 @@ module D4_states
                     ! Add loop contribution to operator with appropriate weighting
                     glueball%operators(:, glueball%operator_index, time_slice) &
                     = glueball%operators(:, glueball%operator_index, time_slice) &
-                    + real(glueball%loop_coefficients(g, distinct_loop_index), kind=real64) * phi(:, g)
+                    + cmplx(glueball%loop_coefficients(g, distinct_loop_index), &
+                    0.0_real64, kind=real64) * phi(:, g)
                 endif
             enddo
 
@@ -913,7 +914,7 @@ module D4_states
     subroutine get_D4_glueball_2d_irrep_operator(glueball, phi, distinct_loop_index, time_slice)
         implicit none
         class(glueball_state_2d_irrep), intent(inout) :: glueball
-        real(real64), intent(in) :: phi(2, 8)
+        complex(real64), intent(in) :: phi(2, 8)
         integer(int32) :: distinct_loop_index, time_slice
 
         integer(int32) :: g, i
@@ -928,7 +929,8 @@ module D4_states
                         ! Add loop contribution to operator with appropriate weighting
                         glueball%operators(:, glueball%operator_index, time_slice) &
                         = glueball%operators(:, glueball%operator_index, time_slice) &
-                        + real(glueball%loop_coefficients(g, i, distinct_loop_index), kind=real64) * phi(:, g)
+                        + cmplx(glueball%loop_coefficients(g, i, distinct_loop_index), &
+                        0.0_real64, kind=real64) * phi(:, g)
                     endif
                 enddo
 

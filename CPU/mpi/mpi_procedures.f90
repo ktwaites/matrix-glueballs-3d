@@ -18,9 +18,6 @@ module mpi_procedures
 
         integer(int32) :: t, rank, local_LT
 
-        ! Initialise mpi
-        call mpi_init(mpierr)
-
         ! Get rank and number of ranks
         call mpi_comm_rank(mpi_comm_world, my_rank, mpierr)
         call mpi_comm_size(mpi_comm_world, num_ranks, mpierr)
@@ -94,8 +91,7 @@ module mpi_procedures
         implicit none
         complex(real32), intent(in) :: gauge_field(NCOL, NCOL, LATTICE_VOLUME, 3)
 
-        complex(real32), asynchronous :: &
-        gauge_field_my_slices(NCOL, NCOL, SLICE_VOLUME, 2, my_t_start : my_t_stop)
+        complex(real32), asynchronous :: gauge_field_slices(NCOL, NCOL, SLICE_VOLUME, 2, LT)
         integer(int32) :: t, rank
 
         ! Check this has been called on the master rank
@@ -107,14 +103,14 @@ module mpi_procedures
 
         ! Pack time slices into contiguous array
         do t = 1, LT
-            gauge_field_my_slices(:, :, :, :, t) = gauge_field(:, :, (t-1)*SLICE_VOLUME+1 : t*SLICE_VOLUME, 1:2)
+            gauge_field_slices(:, :, :, :, t) = gauge_field(:, :, (t-1)*SLICE_VOLUME+1 : t*SLICE_VOLUME, 1:2)
         enddo
 
         ! Send each rank's time slices to workers
         t = 1
         do rank = 1, num_workers
             call mpi_isend(&
-                gauge_field_my_slices(1, 1, 1, 1, t), &
+                gauge_field_slices(1, 1, 1, 1, t), &
                 rank_LT(rank) * NCOL2 * SLICE_VOLUME * 2, &
                 mpi_complex, &
                 rank, &
@@ -123,14 +119,15 @@ module mpi_procedures
                 send_request_config(rank), &
                 mpierr &
             )
+            t = t + rank_LT(rank)
         enddo
     end subroutine
 
     ! Recieve gauge field from master rank
     subroutine recv_gauge_field(gauge_field_my_slices)
         implicit none
-        complex(real32), intent(out) :: &
-        gauge_field_my_slices(NCOL, NCOL, SLICE_VOLUME, 2, my_t_start:my_t_stop)
+        complex(real32), intent(out), asynchronous :: &
+        gauge_field_my_slices(NCOL, NCOL, SLICE_VOLUME, 2, my_t_start : my_t_stop)
 
         ! Recieve field configuration from master rank
         call mpi_irecv(&

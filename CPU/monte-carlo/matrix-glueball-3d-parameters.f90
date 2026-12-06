@@ -73,5 +73,8 @@ module matrix_glueball_3d_parameters
         NCOL2 = NCOL * NCOL
         MAX_DELTA_T = LT / 2
         NMEASURE = MEASURE_PER_BIN * NUM_BINS
+
+        ! Initialise configuration count
+        NCONFIG = 0
     end subroutine initialise_parameters
 end module matrix_glueball_3d_parameters
