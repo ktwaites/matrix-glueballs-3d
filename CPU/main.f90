@@ -186,6 +186,14 @@ program main_mpi
                     TOL_CG&
                 )
 
+                ! Prepare to measure operators on this time slice
+                do state = 1, 4
+                    call glueball_1d_irrep(state)%reset_operators(t)
+                enddo
+                do state = 1, 2
+                    call glueball_2d_irrep(state)%reset_operators(t)
+                enddo
+
                 ! Measure glueball loops and calculate operators individually for each loop and its symmetry transformations
                 distinct_loop_index = 0
                 do loop_type = 1, size(all_loops)

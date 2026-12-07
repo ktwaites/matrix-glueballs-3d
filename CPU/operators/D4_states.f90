@@ -283,9 +283,10 @@ module D4_states
     end subroutine
 
     ! Reset measurement variables operator_index and operators, ready for the next measurement to take place
-    subroutine reset_operators(state)
+    subroutine reset_operators(state, t)
         implicit none
         class(D4_state), intent(inout) :: state
+        integer(int32), intent(in), optional :: t
 
         ! Check operator_index has not gone out of bounds on the previous measurement
         if (state%operator_index > state%number_of_operators + 1) then
@@ -294,9 +295,30 @@ module D4_states
             call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
-        ! Reset operator_index and operators
+        ! Reset operator_index
         state%operator_index = 1
-        state%operators = 0.0_real64
+
+        ! Reset operators to zero
+        if (present(t)) then
+            ! Check this has been called on worker rank
+            if (my_rank == 0) then
+                write(*, '(a, 4x, a)') "[Error][reset_operators]", &
+                "Cannot reset operators on master rank"
+                call mpi_abort(mpi_comm_world, 1, mpierr)
+            endif
+
+            ! Check t is within bounds
+            if (t < my_t_start .or. t > my_t_stop) then
+                write(*, '(a, 4x, a)') "[Error][reset_operators]", &
+                "Input time slice out of bounds on this rank"
+                call mpi_abort(mpi_comm_world, 1, mpierr)
+            endif
+
+            ! Reset operators for this time slice
+            state%operators(:, :, t) = cmplx(0.0_real64, 0.0_real64, kind=real64)
+        else
+            state%operators = cmplx(0.0_real64, 0.0_real64, kind=real64)
+        endif
     end subroutine
 
     ! Send operators from worker rank to master rank
