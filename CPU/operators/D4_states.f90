@@ -47,8 +47,17 @@ module D4_states
             ! Send operators from worker to master rank
             procedure :: send_operators
 
+            ! Wait for sending of all operators to complete
+            procedure :: wait_send_operators
+
             ! Recieve operators on master rank from all worker ranks
             procedure :: recv_operators
+
+            ! Test if all operators for this state have been recieved
+            procedure :: test_recv_operators
+
+            ! Wait for all operators to be recieved
+            procedure :: wait_recv_operators
 
             ! Add operator measurement to vevs
             procedure :: update_vevs
@@ -58,6 +67,9 @@ module D4_states
 
             ! Output vevs and correlation matrix at end of calculation
             procedure :: output_results
+
+            ! Get number of operators used by state
+            procedure :: get_number_of_operators
     end type
 
     ! Sub-class of D4_state for states where a single operator can be constructed from a set of symmetry transformations of a given loop
@@ -313,6 +325,24 @@ module D4_states
         )
     end subroutine
 
+    ! Wait for all operators to finish sending to master rank
+    subroutine wait_send_operators(state, number_of_time_slices)
+        implicit none
+        class(D4_state), intent(inout), asynchronous :: state
+        integer(int32), intent(in) :: number_of_time_slices
+
+        ! Check this is being call on a worker rank
+        ! Check send request is called on worker rank
+        if (my_rank == 0) then
+            write(*, '(a, 4x, a)') "[Error][wait_send_operators]", &
+            "Cannot send operators on master rank"
+            call mpi_abort(mpi_comm_world, 1, mpierr)
+        endif
+
+        ! Wait for all send requests to clear
+        call mpi_waitall(number_of_time_slices, state%send_request, state%send_status, mpierr)
+    end subroutine
+
     ! Recieve operators on master rank from worker rank
     subroutine recv_operators(state)
         implicit none
@@ -341,6 +371,39 @@ module D4_states
                 mpierr &
             )
         enddo
+    end subroutine
+
+    ! Test whether all operators have been recieved yet
+    function test_recv_operators(state) result(measurements_complete)
+        implicit none
+        class(D4_state), intent(inout), asynchronous :: state
+        logical :: measurements_complete
+
+        ! Check this is the master rank
+        if (my_rank /= 0) then
+            write(*, '(a, 4x, a)') "[Error][test_recv_operators]", &
+            "Cannot recieve operators on worker rank"
+            call mpi_abort(mpi_comm_world, 1, mpierr)
+        endif
+
+        ! Test if all operator recieves have completed
+        call mpi_testall(LT, state%recv_request, measurements_complete, state%recv_status, mpierr)
+    end function
+
+    ! Wait for all operators to be recieved
+    subroutine wait_recv_operators(state)
+        implicit none
+        class(D4_state), intent(inout), asynchronous :: state
+
+        ! Check this is the master rank
+        if (my_rank /= 0) then
+            write(*, '(a, 4x, a)') "[Error][wait_recv_operators]", &
+            "Cannot recieve operators on worker rank"
+            call mpi_abort(mpi_comm_world, 1, mpierr)
+        endif
+
+        ! Wait for all operators to be recieved
+        call mpi_waitall(LT, state%recv_request, state%recv_status, mpierr)
     end subroutine
 
     ! Update vevs with most recent operator measurement
@@ -462,6 +525,15 @@ module D4_states
         ! Close correlation matrix file
         close(10)
     end subroutine
+
+    ! Get number of operators used by state
+    function get_number_of_operators(state) result(res)
+        implicit none
+        class(D4_state), intent(inout) :: state
+        integer(int32) :: res
+
+        res = state%number_of_operators
+    end function
 
 
     ! ---------------------------------- single_operator_state procedures ---------------------------------- !

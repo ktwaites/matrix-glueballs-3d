@@ -38,6 +38,7 @@ module D4_loops
             procedure :: get_degeneracies
             procedure :: get_distinct_loops
             procedure :: get_distinct_loop_index
+            procedure :: get_vertex_coordinates
             procedure :: get_equivalent_index
             procedure :: is_distinct
 
@@ -999,6 +1000,19 @@ module D4_loops
         endif
         values = loops%distinct_loop_index
     end function get_distinct_loop_index
+
+    ! Retrieve vertex coordinates
+    function get_vertex_coordinates(loops) result(values)
+        implicit none
+        class(loop_length), intent(in) :: loops
+        integer(int32), allocatable :: values(:,:,:)
+        if (.not. allocated(loops%vertex_coordinates)) then
+            write(*, '(a, 4x, a)') "[Error][get_vertex_coordinates]", &
+            'initialize loops first'
+            error stop
+        endif
+        values = loops%vertex_coordinates
+    end function get_vertex_coordinates
 
     ! Retrieve equivalent_index
     function get_equivalent_index(loops) result(values)

@@ -1,5 +1,6 @@
 program main_mpi
     use matrix_glueball_3d_parameters
+    use elementary_functions, only: jackknife_error
     use mpi_procedures
     use lattice, only: setup_lattice
     use monte_carlo, only: &
@@ -99,7 +100,8 @@ program main_mpi
     call glueball_2d_irrep(1)%init(1) ! J=1, P=1
     call glueball_2d_irrep(2)%init(-1) ! J=1, P=-1
 
-    ! TODO: Output calculation info
+    ! Output calculation info
+    call output_calc_info()
 
     ! Synchronise ranks before starting main simulation
     call mpi_barrier(mpi_comm_world, mpierr)
@@ -141,7 +143,11 @@ program main_mpi
                     NCONFIG = NCONFIG + 1
                 enddo
 
-                ! TODO: Test if all operators have been recieved
+                ! Test if all operators have been recieved
+                all_measurements_complete = all([&
+                    (glueball_1d_irrep(state)%test_recv_operators(), state = 1, 4), &
+                    (glueball_2d_irrep(state)%test_recv_operators(), state = 1, 2) &
+                ])
 
                 ! Continue to update configuration until all lines have been recieved
                 do while (.not.all_measurements_complete)
@@ -149,13 +155,23 @@ program main_mpi
                     call compound_sweep(gauge_field, sweep_sequence)
                     NCONFIG = NCONFIG + 1
 
-                    ! TODO: Test if all operators have been recieved
+                    ! Test if all operators have been recieved
+                    all_measurements_complete = all([&
+                        (glueball_1d_irrep(state)%test_recv_operators(), state = 1, 4), &
+                        (glueball_2d_irrep(state)%test_recv_operators(), state = 1, 2) &
+                    ])
                 enddo
 
                 ! Renormalise links so that they remain in SU(N), ready for the next measurement
                 call renormalise_links_Gram_Schmidt(gauge_field)
             else
-                ! TODO: Wait for all operators to be recieved
+                ! Wait for all operators to be recieved
+                do state = 1, 4
+                    call glueball_1d_irrep(state)%wait_recv_operators()
+                enddo
+                do state = 1, 2
+                    call glueball_2d_irrep(state)%wait_recv_operators()
+                enddo
             endif
         else
             ! Recieve gauge field from master rank
@@ -215,7 +231,13 @@ program main_mpi
                 enddo
             enddo
 
-            ! TODO: Wait for sending of all operators to master rank to complete
+            ! Wait for sending of all operators to master rank to complete
+            do state = 1, 4
+                call glueball_1d_irrep(state)%wait_send_operators(my_LT)
+            enddo
+            do state = 1, 2
+                call glueball_2d_irrep(state)%wait_send_operators(my_LT)
+            enddo
         endif
 
         ! Wait for all measurements on this configuration to have been recieved
@@ -245,4 +267,103 @@ program main_mpi
             call mpi_waitall(num_workers, send_request_config, send_status_config, mpierr)
         endif
     enddo
+
+    ! Evaluate average plaquette with errors
+    if (my_rank == 0) then
+        avg_plaquette_bins = avg_plaquette_bins / NMEASURE
+        avg_plaquette = sum(avg_plaquette_bins)
+
+        if (NUM_BINS > 1) then
+            do bin_index = 1, NUM_BINS
+                avg_plaquette_bins(bin_index) = (avg_plaquette - avg_plaquette_bins(bin_index)) &
+                * real(NUM_BINS) / real(NUM_BINS - 1)
+            enddo
+        endif
+
+        avg_plaquette_error%re = jackknife_error(avg_plaquette_bins%re)
+        avg_plaquette_error%im = jackknife_error(avg_plaquette_bins%im)
+    endif
+
+
+    ! ------------------------------------ Output results of calculation ------------------------------------ !
+
+    ! Output results
+    if (my_rank == 0) then
+        write(*, '(a)') " *"
+        write(*, '(a, i0)') "[Info][Measurements]      Number of configurations = ", NCONFIG
+        write(*, '(a, f16.14, a, f16.14, a, f16.14, a, f16.14, a)') &
+        "[Info][Average plaquette] <P> = ", avg_plaquette%re, " + ", avg_plaquette%im, "i +- ", &
+        avg_plaquette_error%re, " + ", avg_plaquette_error%im, "i"
+
+        do state = 1, 4
+            call glueball_1d_irrep(state)%output_results()
+        enddo
+        do state = 1, 2
+            call glueball_2d_irrep(state)%output_results()
+        enddo
+
+        write(*, '(a)') " *"
+        write(*, '(a)') " *******************************************************"
+    endif
+
+    ! Finalise MPI
+    call mpi_finalize(mpierr)
+
+    contains
+
+    ! Output calculation info
+    subroutine output_calc_info()
+        implicit none
+        integer(int32) :: loop_type, num_vertices, i, loop_index
+        integer(int32), allocatable :: vertex_coords(:,:,:)
+
+        write(*, '(a)') " *******************************************************"
+        write(*, '(a)') " *"
+        write(*, '(a, 6x, 3(a, i0))') "[Info][Lattice Size]", "V = ", LS, "x", LS, "x", LT
+        write(*, '(a, 11x, a, i0)') "[Info][Colours]", "Number of Colours = ", NCOL
+        write(*, '(a)') " *"
+        write(*, '(a)') " *******************************************************"
+        write(*, '(a)') " *"
+        write(*, '(a, 6x, a, i0)') "[Info][Measurements]", "Number of measurements = ", NMEASURE
+        write(*, '(a, 6x, a, i0)') "[Info][Measurements]", "Number of bins = ", NUM_BINS
+        write(*, '(a, 6x, a, i0)') "[Info][Measurements]", "Measurements per bin = ", MEASURE_PER_BIN
+        write(*, '(a)') " *"
+        write(*, '(a)') " *******************************************************"
+        write(*, '(a)') " *"
+        write(*, '(a, 9x, a, i0)') "[Info][Operators]", "Number of loop types = ", size(all_loops)
+        write(*, '(a, 9x, a)') "[Info][Operators]", "Coordinates of vertices of loops used:"
+        do loop_type = 1, size(all_loops)
+            num_vertices = all_loops(loop_type)%get_number_of_vertices()
+            vertex_coords = all_loops(loop_type)%get_vertex_coordinates()
+            do loop_index = 1, all_loops(loop_type)%get_number_of_loops()
+                if (all_loops(loop_type)%is_distinct(loop_index)) then
+                    write(*, '(a, 9x, a)', advance='no') "[Info][Operators]", "Vertex coordinates:"
+                    do i = 1, num_vertices
+                        write(*, '(2x, a, i2, a, i2, a)', advance='no') "(", vertex_coords(1, i, loop_index), &
+                        ", ", vertex_coords(2, i, loop_index), ")"
+                    enddo
+                    print *, ""
+                endif
+            enddo
+        enddo
+        write(*, '(a)') " *"
+        write(*, '(a)') " *******************************************************"
+        write(*, '(a)') " *"
+        write(*, '(a, 3x, a)') "[Info][Glueball states]", " J    P    #"
+        write(*, '(a, 3x, a)') "[Info][Glueball states]", "---------------"
+        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 0   +1    ", &
+        glueball_1d_irrep(1)%get_number_of_operators()
+        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 0   -1    ", &
+        glueball_1d_irrep(2)%get_number_of_operators()
+        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 1   +1    ", &
+        glueball_2d_irrep(1)%get_number_of_operators()
+        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 1   -1    ", &
+        glueball_2d_irrep(2)%get_number_of_operators()
+        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 2   +1    ", &
+        glueball_1d_irrep(3)%get_number_of_operators()
+        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 2   -1    ", &
+        glueball_1d_irrep(4)%get_number_of_operators()
+        write(*, '(a)') " *"
+        write(*, '(a)') " *******************************************************"
+    end subroutine
 end program
