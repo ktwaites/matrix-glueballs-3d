@@ -496,6 +496,9 @@ module D4_states
         implicit none
         class(D4_state), intent(inout) :: state
 
+        integer(int32) :: charge_conjugation
+        character(len=255) :: file_header
+
         ! Check this function is being called on the master rank
         if (my_rank /= 0) then
             write(*, '(a, 4x, a)') "[Warning][output_results]", &
@@ -503,49 +506,62 @@ module D4_states
             return
         endif
 
-        ! Open new vevs file
-        open(&
-            10, &
-            file=trim(state%identifier) // '_vevs.dat', &
-            form='unformatted', &
-            access='stream', &
-            status='new', &
-            action='write'&
-        )
+        ! Output C=+ and C=- states seperately
+        do charge_conjugation = 1, 2
+            ! Define file header (with output directory) for this charge conjugation
+            select case (charge_conjugation)
+            case (1)
+                file_header = trim(OUTPUT) // trim(state%identifier) // 'P'
+            case (2)
+                file_header = trim(OUTPUT) // trim(state%identifier) // 'M'
+            case default
+                write(*, '(a, 4x, a)') "[Error][output_results]", &
+                "Invalid charge conjugation given"
+                error stop
+            end select
 
-        ! Write dimensions to file
-        write(10) size(state%vevs, dim=1)
-        write(10) size(state%vevs, dim=2)
-        write(10) size(state%vevs, dim=3)
+            ! Open new vevs file
+            open(&
+                10, &
+                file=trim(file_header) // '_vevs.dat', &
+                form='unformatted', &
+                access='stream', &
+                status='new', &
+                action='write'&
+            )
 
-        ! Write vevs to file
-        write(10) state%vevs
+            ! Write dimensions to file
+            write(10) size(state%vevs, dim=2)
+            write(10) size(state%vevs, dim=3)
 
-        ! Close vevs file
-        close(10)
+            ! Write vevs to file
+            write(10) state%vevs(charge_conjugation, :, :)
 
-        ! Open new correlation matrix file
-        open(&
-            10, &
-            file=trim(state%identifier) // '_corr_matrix.dat', &
-            form='unformatted', &
-            access='stream', &
-            status='new', &
-            action='write'&
-        )
+            ! Close vevs file
+            close(10)
 
-        ! Write dimensions to file
-        write(10) size(state%corr_matrix, dim=1)
-        write(10) size(state%corr_matrix, dim=2)
-        write(10) size(state%corr_matrix, dim=3)
-        write(10) size(state%corr_matrix, dim=4)
-        write(10) size(state%corr_matrix, dim=5)
+            ! Open new correlation matrix file
+            open(&
+                10, &
+                file=trim(file_header) // '_corr_matrix.dat', &
+                form='unformatted', &
+                access='stream', &
+                status='new', &
+                action='write'&
+            )
 
-        ! Write correlation matrix to file
-        write(10) state%corr_matrix
+            ! Write dimensions to file
+            write(10) size(state%corr_matrix, dim=2)
+            write(10) size(state%corr_matrix, dim=3)
+            write(10) size(state%corr_matrix, dim=4)
+            write(10) size(state%corr_matrix, dim=5)
 
-        ! Close correlation matrix file
-        close(10)
+            ! Write correlation matrix to file
+            write(10) state%corr_matrix(charge_conjugation, :, :, :, :)
+
+            ! Close correlation matrix file
+            close(10)
+        enddo
     end subroutine
 
     ! Get number of operators used by state
@@ -763,7 +779,7 @@ module D4_states
             "Glueball parity must be P = +1, -1"
             call mpi_abort(mpi_comm_world, 1, mpierr)
         end select
-        glueball%identifier = 'glueball_J' // trim(file_spin) // trim(file_parity) // 'q0'
+        glueball%identifier = 'glueball_q0J' // trim(file_spin) // trim(file_parity)
 
         ! Get symmetry coefficients for state
         call glueball%get_sym_coeff()
@@ -963,7 +979,7 @@ module D4_states
             "Glueball parity must be P = +1, -1"
             call mpi_abort(mpi_comm_world, 1, mpierr)
         end select
-        glueball%identifier = 'glueball_J1' // trim(file_parity) // 'q0'
+        glueball%identifier = 'glueball_q0J1' // trim(file_parity)
 
         ! Get symmetry coefficients for state
         call glueball%get_sym_coeff()
