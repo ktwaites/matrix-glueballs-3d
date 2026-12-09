@@ -59,7 +59,7 @@ program main_mpi
     if (my_rank == 0) then
         ! Allocate arrays
         allocate(&
-            gauge_field(NCOL, NCOL, SLICE_VOLUME, 3), &
+            gauge_field(NCOL, NCOL, LATTICE_VOLUME, 3), &
             sweep_sequence(LATTICE_VOLUME), &
             avg_plaquette_bins(NUM_BINS) &
         )
@@ -143,10 +143,18 @@ program main_mpi
                     NCONFIG = NCONFIG + 1
                 enddo
 
-                ! Test if all operators have been recieved
+                ! Test if all operators have been recieved on each individual state
+                do state = 1, 4
+                    call glueball_1d_irrep(state)%test_recv_operators()
+                enddo
+                do state = 1, 2
+                    call glueball_2d_irrep(state)%test_recv_operators()
+                enddo
+
+                ! Retrieve flags for all states and test if all operators have been recieved for all states
                 all_measurements_complete = all([&
-                    (glueball_1d_irrep(state)%test_recv_operators(), state = 1, 4), &
-                    (glueball_2d_irrep(state)%test_recv_operators(), state = 1, 2) &
+                    (glueball_1d_irrep(state)%get_all_measurements_complete(), state = 1, 4), &
+                    (glueball_2d_irrep(state)%get_all_measurements_complete(), state = 1, 2) &
                 ])
 
                 ! Continue to update configuration until all lines have been recieved
@@ -155,10 +163,18 @@ program main_mpi
                     call compound_sweep(gauge_field, sweep_sequence)
                     NCONFIG = NCONFIG + 1
 
-                    ! Test if all operators have been recieved
+                    ! Test if all operators have been recieved on each individual state
+                    do state = 1, 4
+                        call glueball_1d_irrep(state)%test_recv_operators()
+                    enddo
+                    do state = 1, 2
+                        call glueball_2d_irrep(state)%test_recv_operators()
+                    enddo
+
+                    ! Retrieve flags for all states and test if all operators have been recieved for all states
                     all_measurements_complete = all([&
-                        (glueball_1d_irrep(state)%test_recv_operators(), state = 1, 4), &
-                        (glueball_2d_irrep(state)%test_recv_operators(), state = 1, 2) &
+                        (glueball_1d_irrep(state)%get_all_measurements_complete(), state = 1, 4), &
+                        (glueball_2d_irrep(state)%get_all_measurements_complete(), state = 1, 2) &
                     ])
                 enddo
 
@@ -237,6 +253,21 @@ program main_mpi
                         endif
                     enddo
                 enddo
+
+                ! Check all distinct loop indices have been accessed
+                if (distinct_loop_index /= total_number_of_distinct_loops) then
+                    write(*, '(a, 4x, a)') "[Error]", &
+                    "Not all distinct loops have been calculated"
+                    error stop
+                endif
+
+                ! Send all operators to master rank
+                do state = 1, 4
+                    call glueball_1d_irrep(state)%send_operators(t)
+                enddo
+                do state = 1, 2
+                    call glueball_2d_irrep(state)%send_operators(t)
+                enddo
             enddo
 
             ! Wait for sending of all operators to master rank to complete
@@ -264,7 +295,7 @@ program main_mpi
             ! Update vevs and correlation matrices of all states
             do state = 1, 4
                 call glueball_1d_irrep(state)%update_vevs(bin_index)
-                call glueball_1d_irrep(state)%update_vevs(bin_index)
+                call glueball_1d_irrep(state)%update_corr_matrix(bin_index)
             enddo
             do state = 1, 2
                 call glueball_2d_irrep(state)%update_vevs(bin_index)
@@ -322,56 +353,48 @@ program main_mpi
     ! Output calculation info
     subroutine output_calc_info()
         implicit none
-        integer(int32) :: loop_type, num_vertices, i, loop_index
-        integer(int32), allocatable :: vertex_coords(:,:,:)
+        integer(int32) :: loop_type, num_vertices, num_distinct_loops, i, loop_index
 
-        write(*, '(a)') " *******************************************************"
-        write(*, '(a)') " *"
-        write(*, '(a, 6x, 3(a, i0))') "[Info][Lattice Size]", "V = ", LS, "x", LS, "x", LT
-        write(*, '(a, 11x, a, i0)') "[Info][Colours]", "Number of Colours = ", NCOL
-        write(*, '(a)') " *"
-        write(*, '(a)') " *******************************************************"
-        write(*, '(a)') " *"
-        write(*, '(a, 6x, a, i0)') "[Info][Measurements]", "Number of measurements = ", NMEASURE
-        write(*, '(a, 6x, a, i0)') "[Info][Measurements]", "Number of bins = ", NUM_BINS
-        write(*, '(a, 6x, a, i0)') "[Info][Measurements]", "Measurements per bin = ", MEASURE_PER_BIN
-        write(*, '(a)') " *"
-        write(*, '(a)') " *******************************************************"
-        write(*, '(a)') " *"
-        write(*, '(a, 9x, a, i0)') "[Info][Operators]", "Number of loop types = ", size(all_loops)
-        write(*, '(a, 9x, a)') "[Info][Operators]", "Coordinates of vertices of loops used:"
-        do loop_type = 1, size(all_loops)
-            num_vertices = all_loops(loop_type)%get_number_of_vertices()
-            vertex_coords = all_loops(loop_type)%get_vertex_coordinates()
-            do loop_index = 1, all_loops(loop_type)%get_number_of_loops()
-                if (all_loops(loop_type)%is_distinct(loop_index)) then
-                    write(*, '(a, 9x, a)', advance='no') "[Info][Operators]", "Vertex coordinates:"
-                    do i = 1, num_vertices
-                        write(*, '(2x, a, i2, a, i2, a)', advance='no') "(", vertex_coords(1, i, loop_index), &
-                        ", ", vertex_coords(2, i, loop_index), ")"
-                    enddo
-                    print *, ""
-                endif
+        if (my_rank == 0) then
+            write(*, '(a)') " *******************************************************"
+            write(*, '(a)') " *"
+            write(*, '(a, 6x, 3(a, i0))') "[Info][Lattice Size]", "V = ", LS, "x", LS, "x", LT
+            write(*, '(a, 11x, a, i0)') "[Info][Colours]", "Number of Colours = ", NCOL
+            write(*, '(a)') " *"
+            write(*, '(a)') " *******************************************************"
+            write(*, '(a)') " *"
+            write(*, '(a, 6x, a, i0)') "[Info][Measurements]", "Number of measurements = ", NMEASURE
+            write(*, '(a, 6x, a, i0)') "[Info][Measurements]", "Number of bins = ", NUM_BINS
+            write(*, '(a, 6x, a, i0)') "[Info][Measurements]", "Measurements per bin = ", MEASURE_PER_BIN
+            write(*, '(a)') " *"
+            write(*, '(a)') " *******************************************************"
+            write(*, '(a)') " *"
+            write(*, '(a, 9x, a, i0)') "[Info][Operators]", "Number of loop types = ", size(all_loops)
+            do loop_type = 1, size(all_loops)
+                num_vertices = all_loops(loop_type)%get_number_of_vertices()
+                num_distinct_loops = all_loops(loop_type)%get_number_of_distinct_loops()
+                write(*, '(a, 9x, a, i0, a, i0)') "[Info][Operators]", "Number of distinct ", num_vertices, &
+                "-site loops = ", num_distinct_loops
             enddo
-        enddo
-        write(*, '(a)') " *"
-        write(*, '(a)') " *******************************************************"
-        write(*, '(a)') " *"
-        write(*, '(a, 3x, a)') "[Info][Glueball states]", " J    P    #"
-        write(*, '(a, 3x, a)') "[Info][Glueball states]", "---------------"
-        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 0   +1    ", &
-        glueball_1d_irrep(1)%get_number_of_operators()
-        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 0   -1    ", &
-        glueball_1d_irrep(2)%get_number_of_operators()
-        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 1   +1    ", &
-        glueball_2d_irrep(1)%get_number_of_operators()
-        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 1   -1    ", &
-        glueball_2d_irrep(2)%get_number_of_operators()
-        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 2   +1    ", &
-        glueball_1d_irrep(3)%get_number_of_operators()
-        write(*, '(a, 3x, a, i4)') "[Info][Glueball states]", " 2   -1    ", &
-        glueball_1d_irrep(4)%get_number_of_operators()
-        write(*, '(a)') " *"
-        write(*, '(a)') " *******************************************************"
+            write(*, '(a)') " *"
+            write(*, '(a)') " *******************************************************"
+            write(*, '(a)') " *"
+            write(*, '(a, 3x, a)') "[Info][Glueball states]", " J    P    #"
+            write(*, '(a, 3x, a)') "[Info][Glueball states]", "---------------"
+            write(*, '(a, 3x, a, i0)') "[Info][Glueball states]", " 0   +1    ", &
+            glueball_1d_irrep(1)%get_number_of_operators()
+            write(*, '(a, 3x, a, i0)') "[Info][Glueball states]", " 0   -1    ", &
+            glueball_1d_irrep(2)%get_number_of_operators()
+            write(*, '(a, 3x, a, i0)') "[Info][Glueball states]", " 1   +1    ", &
+            glueball_2d_irrep(1)%get_number_of_operators()
+            write(*, '(a, 3x, a, i0)') "[Info][Glueball states]", " 1   -1    ", &
+            glueball_2d_irrep(2)%get_number_of_operators()
+            write(*, '(a, 3x, a, i0)') "[Info][Glueball states]", " 2   +1    ", &
+            glueball_1d_irrep(3)%get_number_of_operators()
+            write(*, '(a, 3x, a, i0)') "[Info][Glueball states]", " 2   -1    ", &
+            glueball_1d_irrep(4)%get_number_of_operators()
+            write(*, '(a)') " *"
+            write(*, '(a)') " *******************************************************"
+        endif
     end subroutine
 end program

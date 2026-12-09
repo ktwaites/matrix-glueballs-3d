@@ -46,6 +46,8 @@ module matrix_glueball_3d_parameters
         implicit none
         character(len=*), intent(in) :: parameter_filename
 
+        integer(int32) :: stat
+
         ! Define variables to read in from parameter file
         namelist /params/ FILEPATH, FILENAME, OUTPUT, NCOL, LS, LT, BETA, CONFIG_STEP, &
         CONFIG_START, BARE_MASS, TOL_CG, TOL_SVD, MEASURE_PER_BIN, NUM_BINS
@@ -55,7 +57,61 @@ module matrix_glueball_3d_parameters
         read(10, params)
         close(10)
 
-        ! Check if lattice has an even size
+        ! Verify output directory exists by trying to create a temporary file there
+        open(10, file=trim(OUTPUT) // "dir_test.tmp", iostat=stat, status='replace')
+        if (stat == 0) close(10, status='delete')
+
+        ! Validate parameters
+        if (LS <= 0) then
+            write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
+            "LS must be positive"
+            error stop
+        endif
+        if (LT <= 0) then
+            write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
+            "LT must be positive"
+            error stop
+        endif
+        if (BETA <= 0) then
+            write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
+            "BETA must be positive"
+            error stop
+        endif
+        if (CONFIG_STEP <= 0) then
+            write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
+            "CONFIG_STEP must be positive"
+            error stop
+        endif
+        if (CONFIG_START <= 0) then
+            write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
+            "CONFIG_START must be positive"
+            error stop
+        endif
+        if (BARE_MASS <= 0) then
+            write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
+            "BARE_MASS must be positive"
+            error stop
+        endif
+        if (TOL_CG <= 0) then
+            write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
+            "TOL_CG must be positive"
+            error stop
+        endif
+        if (TOL_SVD <= 0) then
+            write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
+            "TOL_SVD must be positive"
+            error stop
+        endif
+        if (MEASURE_PER_BIN <= 0) then
+            write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
+            "MEASURE_PER_BIN must be positive"
+            error stop
+        endif
+        if (NUM_BINS <= 0) then
+            write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
+            "NUM_BINS must be positive"
+            error stop
+        endif
         if (mod(LS, 2) /= 0) then
             write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
             "LS must be even"

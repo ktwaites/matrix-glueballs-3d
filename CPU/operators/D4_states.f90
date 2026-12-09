@@ -27,6 +27,7 @@ module D4_states
         ! MPI variables
         type(mpi_status), allocatable :: recv_status(:), send_status(:)
         type(mpi_request), allocatable :: recv_request(:), send_request(:)
+        logical :: all_measurements_complete
 
         ! Measurement variables
         integer(int32) :: operator_index ! Index of operator being calculated during measurement stage
@@ -55,6 +56,9 @@ module D4_states
 
             ! Test if all operators for this state have been recieved
             procedure :: test_recv_operators
+
+            ! Get flag for whether all operators have been recieved for this state
+            procedure :: get_all_measurements_complete
 
             ! Wait for all operators to be recieved
             procedure :: wait_recv_operators
@@ -289,14 +293,14 @@ module D4_states
         integer(int32), intent(in), optional :: t
 
         ! Check operator_index has not gone out of bounds on the previous measurement
-        if (state%operator_index > state%number_of_operators + 1) then
+        if (state%operator_index > state%number_of_operators) then
             write(*, '(a, 4x, a)') "[Error][reset_operators]", &
             "operator_index out of bounds, making previous measurment void"
             call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Reset operator_index
-        state%operator_index = 1
+        state%operator_index = 0
 
         ! Reset operators to zero
         if (present(t)) then
@@ -332,6 +336,13 @@ module D4_states
             write(*, '(a, 4x, a)') "[Error][send_operators]", &
             "Cannot send operators on master rank"
             call mpi_abort(mpi_comm_world, 1, mpierr)
+        endif
+
+        ! Check all operators have been calculated
+        if (state%operator_index /= state%number_of_operators) then
+            write(*, '(a, 4x, a)') "[Error][send_operators]", &
+            "Not all operators have been calculated"
+            error stop
         endif
 
         ! Send operators to master rank (with tag t)
@@ -396,10 +407,9 @@ module D4_states
     end subroutine
 
     ! Test whether all operators have been recieved yet
-    function test_recv_operators(state) result(measurements_complete)
+    subroutine test_recv_operators(state)
         implicit none
         class(D4_state), intent(inout), asynchronous :: state
-        logical :: measurements_complete
 
         ! Check this is the master rank
         if (my_rank /= 0) then
@@ -409,7 +419,22 @@ module D4_states
         endif
 
         ! Test if all operator recieves have completed
-        call mpi_testall(LT, state%recv_request, measurements_complete, state%recv_status, mpierr)
+        call mpi_testall(&
+            LT, &
+            state%recv_request, &
+            state%all_measurements_complete, &
+            state%recv_status, &
+            mpierr&
+        )
+    end subroutine
+
+    ! Get all_measurements_complete flag for this state
+    function get_all_measurements_complete(state)
+        implicit none
+        class(D4_state), intent(inout) :: state
+        logical :: get_all_measurements_complete
+
+        get_all_measurements_complete = state%all_measurements_complete
     end function
 
     ! Wait for all operators to be recieved
@@ -801,7 +826,7 @@ module D4_states
         glueball%number_of_operators = count(glueball%operator_contributes)
 
         ! Reset operator_index ready for first measurement
-        glueball%operator_index = 1
+        glueball%operator_index = 0
         call glueball%reset_operators()
 
         ! Allocate all storage variables
@@ -831,6 +856,9 @@ module D4_states
 
         ! Look up whether operator should be calculated
         if (glueball%operator_contributes(distinct_loop_index)) then
+            ! Update operator_index
+            glueball%operator_index = glueball%operator_index + 1
+
             ! Compute operator contribution if loop contributes to operator
             do g = 1, 8
                 if (glueball%loop_contributes(g, distinct_loop_index)) then
@@ -841,9 +869,6 @@ module D4_states
                     0.0_real64, kind=real64) * phi(:, g)
                 endif
             enddo
-
-            ! Update operator_index
-            glueball%operator_index = glueball%operator_index + 1
         endif
     end subroutine
 
@@ -1001,7 +1026,7 @@ module D4_states
         glueball%number_of_operators = count(glueball%operator_contributes)
 
         ! Reset operator_index ready for first measurement
-        glueball%operator_index = 1
+        glueball%operator_index = 0
         call glueball%reset_operators()
 
         ! Allocate all measurement arrays
@@ -1033,6 +1058,9 @@ module D4_states
         do i = 1, 2
             ! Look up whether operator should be calculated
             if (glueball%operator_contributes(i, distinct_loop_index)) then
+                ! Update operator_index
+                glueball%operator_index = glueball%operator_index + 1
+
                 ! Compute operator contribution if loop contributes to operator
                 do g = 1, 8
                     if (glueball%loop_contributes(g, i, distinct_loop_index)) then
@@ -1043,9 +1071,6 @@ module D4_states
                         0.0_real64, kind=real64) * phi(:, g)
                     endif
                 enddo
-
-                ! Update operator_index
-                glueball%operator_index = glueball%operator_index + 1
             endif
         enddo
     end subroutine
