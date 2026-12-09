@@ -34,11 +34,11 @@ program main_mpi
     complex(real64), allocatable :: loop(:, :, :, :, :), glueball_loops(:, :)
 
     ! States
-    type(glueball_state_1d_irrep) :: glueball_1d_irrep(4)
-    type(glueball_state_2d_irrep) :: glueball_2d_irrep(2)
+    type(glueball_state_1d_irrep), asynchronous :: glueball_1d_irrep(4)
+    type(glueball_state_2d_irrep), asynchronous :: glueball_2d_irrep(2)
 
     ! Loop variables
-    integer(int32) :: measurement, state, config, t, loop_type, loop_index, distinct_loop_index
+    integer(int32) :: measurement, state, config, t, loop_type, loop_index, distinct_loop_index, rank
 
 
     ! ----------------------------------------- Set up calculation ----------------------------------------- !
@@ -60,6 +60,7 @@ program main_mpi
         ! Allocate arrays
         allocate(&
             gauge_field(NCOL, NCOL, LATTICE_VOLUME, 3), &
+            gauge_field_my_slices(NCOL, NCOL, SLICE_VOLUME, 2, LT), &
             sweep_sequence(LATTICE_VOLUME), &
             avg_plaquette_bins(NUM_BINS) &
         )
@@ -111,8 +112,24 @@ program main_mpi
 
     ! Broadcast initial field configuration to workers
     if (my_rank == 0) then
+        ! Pack gauge field into contiguous array
+        gauge_field_my_slices = pack_gauge_field(gauge_field)
+
         ! Send gauge field slices to worker ranks
-        call send_gauge_field(gauge_field)
+        t = 1
+        do rank = 1, num_workers
+            call mpi_isend(&
+                gauge_field_my_slices(1, 1, 1, 1, t), &
+                rank_LT(rank) * gauge_field_slice_size, &
+                mpi_complex, &
+                rank, &
+                0, &
+                mpi_comm_world, &
+                send_request_config(rank), &
+                mpierr &
+            )
+            t = t + rank_LT(rank)
+        enddo
 
         ! Wait for communication of field configuration to finish before performing the first update
         call mpi_waitall(num_workers, send_request_config, send_status_config, mpierr)
@@ -288,8 +305,24 @@ program main_mpi
             if (measurement == NMEASURE) then
                 send_request_config = mpi_request_null
             else
-                ! Send gauge field to workers
-                call send_gauge_field(gauge_field)
+                ! Pack gauge field into contiguous array
+                gauge_field_my_slices = pack_gauge_field(gauge_field)
+
+                ! Send gauge field slices to worker ranks
+                t = 1
+                do rank = 1, num_workers
+                    call mpi_isend(&
+                        gauge_field_my_slices(1, 1, 1, 1, t), &
+                        rank_LT(rank) * gauge_field_slice_size, &
+                        mpi_complex, &
+                        rank, &
+                        0, &
+                        mpi_comm_world, &
+                        send_request_config(rank), &
+                        mpierr &
+                    )
+                    t = t + rank_LT(rank)
+                enddo
             endif
 
             ! Update vevs and correlation matrices of all states
@@ -353,7 +386,7 @@ program main_mpi
     ! Output calculation info
     subroutine output_calc_info()
         implicit none
-        integer(int32) :: loop_type, num_vertices, num_distinct_loops, i, loop_index
+        integer(int32) :: loop_type, num_vertices, num_distinct_loops
 
         if (my_rank == 0) then
             write(*, '(a)') " *******************************************************"

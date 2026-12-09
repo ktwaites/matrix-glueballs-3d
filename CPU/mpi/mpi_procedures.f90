@@ -4,6 +4,7 @@ module mpi_procedures
     implicit none
 
     integer(int32) :: my_rank, num_ranks, num_workers, mpierr, my_LT, my_t_start, my_t_stop
+    integer(int32) :: gauge_field_slice_size
     integer(int32), allocatable :: rank_lookup_table(:), rank_LT(:)
     type(mpi_status) :: recv_status_config
     type(mpi_status), allocatable :: send_status_config(:)
@@ -82,46 +83,33 @@ module mpi_procedures
             allocate(send_status_config(num_workers), send_request_config(num_workers))
         endif
 
+        ! Calculate number of elements in one slice of the gauge field
+        gauge_field_slice_size = NCOL2 * SLICE_VOLUME * 2
+
         ! Synchronise ranks
         call mpi_barrier(mpi_comm_world, mpierr)
     end subroutine
 
     ! Send field configuration to workers
-    subroutine send_gauge_field(gauge_field)
+    function pack_gauge_field(gauge_field) result(packed_gauge_field)
         implicit none
         complex(real32), intent(in) :: gauge_field(NCOL, NCOL, LATTICE_VOLUME, 3)
 
-        complex(real32), asynchronous :: gauge_field_slices(NCOL, NCOL, SLICE_VOLUME, 2, LT)
-        integer(int32) :: t, rank
+        complex(real32) :: packed_gauge_field(NCOL, NCOL, SLICE_VOLUME, 2, LT)
+        integer(int32) :: t
 
         ! Check this has been called on the master rank
         if (my_rank /= 0) then
-            write(*, '(a, 4x, a)') "[Error][send_gauge_field]", &
-            "Gauge field must be sent from the master rank"
+            write(*, '(a, 4x, a)') "[Error][pack_gauge_field]", &
+            "Gauge field must be packed on the master rank"
             call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Pack time slices into contiguous array
         do t = 1, LT
-            gauge_field_slices(:, :, :, :, t) = gauge_field(:, :, (t-1)*SLICE_VOLUME+1 : t*SLICE_VOLUME, 1:2)
+            packed_gauge_field(:, :, :, :, t) = gauge_field(:, :, (t-1)*SLICE_VOLUME+1 : t*SLICE_VOLUME, 1:2)
         enddo
-
-        ! Send each rank's time slices to workers
-        t = 1
-        do rank = 1, num_workers
-            call mpi_isend(&
-                gauge_field_slices(1, 1, 1, 1, t), &
-                rank_LT(rank) * NCOL2 * SLICE_VOLUME * 2, &
-                mpi_complex, &
-                rank, &
-                0, &
-                mpi_comm_world, &
-                send_request_config(rank), &
-                mpierr &
-            )
-            t = t + rank_LT(rank)
-        enddo
-    end subroutine
+    end function
 
     ! Recieve gauge field from master rank
     subroutine recv_gauge_field(gauge_field_my_slices)
@@ -132,7 +120,7 @@ module mpi_procedures
         ! Recieve field configuration from master rank
         call mpi_irecv(&
             gauge_field_my_slices, &
-            my_LT * NCOL2 * SLICE_VOLUME * 2, &
+            my_LT * gauge_field_slice_size, &
             mpi_complex, &
             0, &
             0, &

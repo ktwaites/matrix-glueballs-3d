@@ -276,13 +276,15 @@ module D4_states
 
             ! MPI communication arrays
             allocate(state%recv_status(LT), state%recv_request(LT))
+            state%recv_request = mpi_request_null
         else
             ! Measurement storage arrays
-            state%operators = cmplx(0.0_real64, 0.0_real64, kind=real64)
             allocate(state%operators(2, state%number_of_operators, my_t_start:my_t_stop))
+            state%operators = cmplx(0.0_real64, 0.0_real64, kind=real64)
 
             ! MPI communication arrays
             allocate(state%send_status(my_t_start : my_t_stop), state%send_request(my_t_start : my_t_stop))
+            state%send_request = mpi_request_null
         endif
     end subroutine
 
@@ -397,7 +399,7 @@ module D4_states
                 state%operators(1, 1, t), &
                 2 * state%number_of_operators, &
                 mpi_complex16, &
-                0, &
+                rank_lookup_table(t), &
                 t, &
                 mpi_comm_world, &
                 state%recv_request(t), &
@@ -825,12 +827,12 @@ module D4_states
         ! Find how many operators contribute to this state by counting the number of TRUE values in the operator_contributes array
         glueball%number_of_operators = count(glueball%operator_contributes)
 
+        ! Allocate all storage variables
+        call glueball%allocate_measurement_arrays()
+
         ! Reset operator_index ready for first measurement
         glueball%operator_index = 0
         call glueball%reset_operators()
-
-        ! Allocate all storage variables
-        call glueball%allocate_measurement_arrays()
     end subroutine
 
     ! Calculate the glueball (w=(0,0)) operator given from a given set of loops
@@ -1025,12 +1027,12 @@ module D4_states
         ! Find how many operators contribute to this state by counting the number of TRUE values in the operator_contributes array
         glueball%number_of_operators = count(glueball%operator_contributes)
 
+        ! Allocate all measurement arrays
+        call glueball%allocate_measurement_arrays()
+
         ! Reset operator_index ready for first measurement
         glueball%operator_index = 0
         call glueball%reset_operators()
-
-        ! Allocate all measurement arrays
-        call glueball%allocate_measurement_arrays()
     end subroutine
 
     ! Calculate the glueball (w=(0,0)) operator given from a given set of loops
