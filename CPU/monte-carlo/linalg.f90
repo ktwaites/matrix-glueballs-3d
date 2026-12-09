@@ -931,4 +931,112 @@ module linalg
         if (m /= k) &
         error stop "[Error][generalised_eigenpairs]    ZHEGVX returned an unexpected number of eigenpairs"
     end subroutine
+
+    ! Check if two integer-valued vectors are Linearly Independent over the integers
+    ! if v_1 = q * v_2 for some rational q, then the vectors are lineraly dependent
+    function check_integer_LI(v_1, v_2)
+        implicit none
+        integer(int32), intent(in) :: v_1(:), v_2(:)
+        logical :: check_integer_LI
+
+        integer(int32) :: vector_size, i
+
+        ! Check vectors are same size
+        if (size(v_1) /= size(v_2)) then
+            check_integer_LI = .true.
+            write(*, '(a, 4x, a)') "[Warning][check_integer_LI]", &
+            "Input vectors different lengths, so trivially independent"
+            return
+        endif
+
+        ! Check neither vector is entirely zero
+        if (all(v_1 == 0) .or. all(v_2 == 0)) then
+            check_integer_LI = .false.
+            write(*, '(a, 4x, a)') "[Warning][check_integer_LI]", &
+            "One of input vectors is 0, so vectors are trivially dependent"
+            return
+        endif
+
+        ! Check if linear dependence is trivial
+        if (all(v_1 == v_2)) then
+            check_integer_LI = .false.
+            return
+        endif
+
+        ! Get size of vectors
+        vector_size = size(v_1)
+
+        ! Iterate through vector elements
+        do i = 1, vector_size
+            ! We will check v_1 = q * v_2 by checking if v_2(i) * v_1 = v_1(i) * v_2 for some i
+            ! This check trivially passes if both v_1(i) and v_2(i) = 0, so filter out this case
+            if (.not. (v_1(i) == 0 .and. v_2(i) == 0)) then
+                ! Check condition
+                if (all(v_2(i) * v_1 == v_1(i) * v_2)) then
+                    check_integer_LI = .false.
+                    return
+                endif
+            endif
+
+            ! Check if we have reached the end of the vector. If we have, we have not found a common factor and hence v_1 /= q * v_2.
+            if (i == vector_size) then
+                check_integer_LI = .true.
+                return
+            endif
+        enddo
+    end function
+
+    ! Helper function for check_integer_LI
+    ! Check linear-independence of two integer-valued vectors only one-way, by only checking the case v_1 = q * v_2 for some rational number q
+    function check_integer_LI_one_way(v_1, v_2)
+        implicit none
+        integer(int32), intent(in) :: v_1(:), v_2(:)
+        logical :: check_integer_LI_one_way
+
+        integer(int32) :: vector_size, n, i
+
+        ! Get size of vectors
+        vector_size = size(v_1)
+
+        ! Check vectors are same size
+        if (size(v_2) /= vector_size) then
+            check_integer_LI_one_way = .true.
+            write(*, '(a, 4x, a)') "[Warning][check_integer_LI_one_way]", &
+            "Input vectors different lengths, so trivially independent"
+            return
+        endif
+
+        ! Check neither vector is entirely zero
+        if (all(v_1 == 0) .or. all(v_2 == 0)) then
+            check_integer_LI_one_way = .false.
+            write(*, '(a, 4x, a)') "[Warning][check_integer_LI_one_way]", &
+            "One of input vectors is 0, so vectors are trivially dependent"
+            return
+        endif
+
+        ! Check for v_1 = n * v_2 by computing the ratio v_1/v_2 for each non-zero element of v_2, and comparing all values
+        ! Iterate through v_2 to find the next non-zero element
+        do i = 1, vector_size
+            if (v_2(i) /= 0) then
+                ! Check if the ratio v_1(i) / v_2(i) is an integer
+                if (modulo(v_1(i), v_2(i)) == 0) then
+                    ! Define trial factor n = v_1(i) / v_2(i)
+                    n = v_1(i) / v_2(i)
+
+                    ! Check if n satisfies v_1 = n * v_2 for the whole vectors
+                    if (all(v_1 == n * v_2)) then
+                        ! We have found a common factor, and so v_1 is not independent of v_2
+                        check_integer_LI_one_way = .false.
+                        return
+                    endif
+                endif
+            endif
+
+            ! Check if we have reached the end of the vector. If we have, we have not found a common factor and hence v_1 /= n * v_2 for any integer n.
+            if (i == vector_size) then
+                check_integer_LI_one_way = .true.
+                return
+            endif
+        enddo
+    end function
 end module

@@ -414,7 +414,17 @@ module D4_loops
                         enddo
 
                         ! Trace over path-ordered product of matrix elements around loop to define operator phi[n](x, g)
-                        loop(x, y, g) = path_ordered_product(propagator_matrix, sites, loops%number_of_vertices)
+                        ! If the loop is a parity inversion, then compute CP\phi by taking the complex conjugate of the trace around the loop
+                        select case (g)
+                        case (1, 2, 3, 4)
+                            ! In this case there is no parity flip, so preserve the original orientation
+                            loop(x, y, g) = path_ordered_product(propagator_matrix, sites, loops%number_of_vertices)
+                        case (5, 6, 7, 8)
+                            ! In this case, there has been a parity flip, so reverse the orientation of the loop
+                            loop(x, y, g) = conjg(&
+                                path_ordered_product(propagator_matrix, sites, loops%number_of_vertices) &
+                            )
+                        end select
                     enddo
                 enddo
             else
@@ -483,16 +493,33 @@ module D4_loops
                         enddo
 
                         ! Compute propagators on all twisted configurations
-                        do n_y = 0, NCOL-1
-                            do n_x = 0, NCOL-1
-                                ! Trace over path-ordered product of matrix elements around loop to define operator phi[n](x, g)
-                                loop(n_x, n_y, x, y, g) = path_ordered_product(&
-                                    twisted_propagators(:, :, :, :, n_x, n_y), &
-                                    sites, &
-                                    loops%number_of_vertices&
-                                )
+                        ! If the loop is a parity inversion, then compute CP\phi by taking the complex conjugate of the trace around the loop
+                        select case (g)
+                        case (1, 2, 3, 4)
+                            ! In this case there is no parity flip, so preserve the original orientation
+                            do n_y = 0, NCOL-1
+                                do n_x = 0, NCOL-1
+                                    ! Trace over path-ordered product of matrix elements around loop to define operator phi[n](x, g)
+                                    loop(n_x, n_y, x, y, g) = path_ordered_product(&
+                                        twisted_propagators(:, :, :, :, n_x, n_y), &
+                                        sites, &
+                                        loops%number_of_vertices&
+                                    )
+                                enddo
                             enddo
-                        enddo
+                        case (5, 6, 7, 8)
+                            ! In this case, there has been a parity flip, so reverse the orientation of the loop
+                            do n_y = 0, NCOL-1
+                                do n_x = 0, NCOL-1
+                                    ! Trace over path-ordered product of matrix elements around loop to define operator phi[n](x, g)
+                                    loop(n_x, n_y, x, y, g) = conjg(path_ordered_product(&
+                                        twisted_propagators(:, :, :, :, n_x, n_y), &
+                                        sites, &
+                                        loops%number_of_vertices&
+                                    ))
+                                enddo
+                            enddo
+                        end select
                     enddo
                 enddo
             else
@@ -528,15 +555,19 @@ module D4_loops
             if (loops%equivalent_index(g, distinct_loop_index) == 0) then
                 ! Calculate winding sum
                 winding_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
-                do concurrent (n_x = 0:NCOL-1, n_y = 0:NCOL-1)
-                    winding_sum = winding_sum + loop(n_x, n_y, :, :, g)
+                do n_y = 0, NCOL-1
+                    do n_x = 0, NCOL-1
+                        winding_sum = winding_sum + loop(n_x, n_y, :, :, g)
+                    enddo
                 enddo
 
                 ! Calculate lattice sum
                 lattice_sum = 0.0_real64
-                do concurrent (x = 1:LS, y=1:LS)
-                    lattice_sum(1) = lattice_sum(1) + winding_sum(x, y)%re
-                    lattice_sum(2) = lattice_sum(2) + winding_sum(x, y)%im
+                do y = 1, LS
+                    do x = 1, LS
+                        lattice_sum(1) = lattice_sum(1) + winding_sum(x, y)%re
+                        lattice_sum(2) = lattice_sum(2) + winding_sum(x, y)%im
+                    enddo
                 enddo
 
                 ! Output result
