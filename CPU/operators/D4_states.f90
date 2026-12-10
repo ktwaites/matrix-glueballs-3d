@@ -70,6 +70,9 @@ module D4_states
             ! Add operator measurement to correlation matrix
             procedure :: update_corr_matrix
 
+            ! Check output files are available
+            procedure :: check_output_files
+
             ! Output vevs and correlation matrix at end of calculation
             procedure :: output_results
 
@@ -519,6 +522,58 @@ module D4_states
         enddo
     end subroutine
 
+    ! Check output vev and corr matrix files are available
+    subroutine check_output_files(state)
+        implicit none
+        class(D4_state), intent(inout) :: state
+
+        integer(int32) :: charge_conjugation
+        character(len=255) :: file_header
+        logical :: file_exists
+
+        ! Check this function is being called on the master rank
+        if (my_rank /= 0) then
+            write(*, '(a, 4x, a)') "[Warning][check_output_files]", &
+            "Results must be outputted from the master rank"
+            return
+        endif
+
+        ! Output C=+ and C=- states seperately
+        do charge_conjugation = 1, 2
+            ! Define file header (with output directory) for this charge conjugation
+            select case (charge_conjugation)
+            case (1)
+                file_header = trim(OUTPUT) // trim(state%identifier) // 'P'
+            case (2)
+                file_header = trim(OUTPUT) // trim(state%identifier) // 'M'
+            case default
+                write(*, '(a, 4x, a)') "[Error][check_output_files]", &
+                "Invalid charge conjugation given"
+                call mpi_abort(mpi_comm_world, 1, mpierr)
+            end select
+
+            ! Look for vevs file
+            inquire(file=trim(file_header) // '_vevs.dat', exist=file_exists)
+            
+            ! If file ealready exists, abort program
+            if (file_exists) then
+                write(*, '(a, 4x, a)') "[Error][check_output_files]", &
+                "Vev file already exists. Aborting..."
+                call mpi_abort(mpi_comm_world, 1, mpierr)
+            endif
+
+            ! Look for correlation matrix file
+            inquire(file=trim(file_header) // '_corr_matrix.dat', exist=file_exists)
+
+            ! If file ealready exists, abort program
+            if (file_exists) then
+                write(*, '(a, 4x, a)') "[Error][check_output_files]", &
+                "Correlation matrix file already exists. Aborting..."
+                call mpi_abort(mpi_comm_world, 1, mpierr)
+            endif
+        enddo
+    end subroutine
+
     ! Output vevs and correlation matrix at end of calculation
     subroutine output_results(state)
         implicit none
@@ -558,7 +613,7 @@ module D4_states
                 action='write'&
             )
 
-            ! Write dimensions to file
+            ! Write dimensions to file (number of operators, number of bins)
             write(10) size(state%vevs, dim=2)
             write(10) size(state%vevs, dim=3)
 
@@ -578,7 +633,7 @@ module D4_states
                 action='write'&
             )
 
-            ! Write dimensions to file
+            ! Write dimensions to file (number of operators x2, number of time slices, number of bins)
             write(10) size(state%corr_matrix, dim=2)
             write(10) size(state%corr_matrix, dim=3)
             write(10) size(state%corr_matrix, dim=4)

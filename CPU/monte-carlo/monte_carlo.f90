@@ -21,8 +21,12 @@ module monte_carlo
 
         if (present(offset)) then
             call rluxgo(3, initialize+offset, 0, 0)
+            write(*, '(a, 7x, a, i0)') "[Info]{Monte Carlo]", &
+            "Ranlux initialised unsing seed ", initialize + offset
         else
             call rluxgo(3, initialize, 0, 0)
+            write(*, '(a, 7x, a, i0)') "[Info]{Monte Carlo]", &
+            "Ranlux initialised unsing seed ", initialize
         endif
     end subroutine
 
@@ -83,7 +87,7 @@ module monte_carlo
         close(10)
 
         ! Print file gauge field was loaded from
-        write(*, '(a, 4x, a, a)') "[Info][load_gauge_field]", &
+        write(*, '(a, 7x, a, a)') "[Info][Monte Carlo]", &
         "Gauge field loaded from file: ", trim(FILEPATH) // trim(gauge_field_filename)
     end subroutine
 
@@ -215,8 +219,12 @@ module monte_carlo
         else
             if (present(offset)) then
                 call rluxgo(3, 314159265+offset, 0, 0)
+                write(*, '(a, 7x, a, i0)') "[Info]{Monte Carlo]", &
+                "Ranlux initialised unsing seed ", 314159265 + offset
             else
                 call rluxgo(3, 314159265, 0, 0)
+                write(*, '(a, 7x, a, i0)') "[Info]{Monte Carlo]", &
+                "Ranlux initialised unsing seed ", 314159265
             endif
         endif
 
@@ -499,7 +507,7 @@ module monte_carlo
 
     ! Renormalise links to remain in SU(N) using Gram-Schmidt
     subroutine renormalise_links_Gram_Schmidt(links)
-        complex(real32), dimension(NCOL, NCOL, LATTICE_VOLUME, 3), intent(out) :: links
+        complex(real32), dimension(NCOL, NCOL, LATTICE_VOLUME, 3), intent(inout) :: links
 
         complex(real32), dimension(NCOL, NCOL) :: U
         complex(real32), dimension(NCOL) :: orthogonal_vector, input_vector

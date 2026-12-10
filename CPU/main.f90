@@ -65,7 +65,7 @@ program main_mpi
             avg_plaquette_bins(NUM_BINS) &
         )
 
-        ! Setup Monte Carlo data
+        ! Setup Monte Carlo data (seed the ranlux generator using system clock)
         call setup_monte_carlo(gauge_field, sweep_sequence, random_start=.true., offset=0)
 
         ! Initialise average plaquette accumulator to zero
@@ -101,6 +101,14 @@ program main_mpi
     call glueball_2d_irrep(1)%init(1) ! J=1, P=1
     call glueball_2d_irrep(2)%init(-1) ! J=1, P=-1
 
+    ! Check output files are avilable for all states
+    do state = 1, 4
+        call glueball_1d_irrep(state)%check_output_files()
+    enddo
+    do state = 1, 2
+        call glueball_2d_irrep(state)%check_output_files()
+    enddo
+
     ! Output calculation info
     call output_calc_info()
 
@@ -112,6 +120,9 @@ program main_mpi
 
     ! Broadcast initial field configuration to workers
     if (my_rank == 0) then
+        ! Renormalise links so that they remain in SU(N)
+        call renormalise_links_Gram_Schmidt(gauge_field)
+        
         ! Pack gauge field into contiguous array
         gauge_field_my_slices = pack_gauge_field(gauge_field)
 
@@ -138,6 +149,7 @@ program main_mpi
     ! Conduct main iteration over generated configurations
     do measurement = 1, NMEASURE
         ! Set bin into which measurements will be placed
+        ! Measurements are placed into contiguous blocks
         bin_index = (measurement - 1) / MEASURE_PER_BIN + 1
 
         if (my_rank == 0) then
@@ -155,7 +167,7 @@ program main_mpi
             ! Update configuration ready for the next measurement until all operators have been recieved
             if (measurement /= NMEASURE) then
                 ! Update configuration for at least 20 trajectories
-                do config = 1, 20
+                do config = 1, CONFIG_STEP
                     call compound_sweep(gauge_field, sweep_sequence)
                     NCONFIG = NCONFIG + 1
                 enddo
