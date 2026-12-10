@@ -23,6 +23,7 @@ module matrix_glueball_3d_parameters
     ! Measurement parameters
     integer(int32) :: MEASURE_PER_BIN ! Number of measurements per jackknife bin
     integer :: NUM_BINS ! Number of jackknife bins for this calculation
+    character(len=256) :: LOOP_DATA ! Filepath of input loop data
     character(len=256) :: OUTPUT ! Filepath of output files
 
     !! Declare dependant parameters
@@ -49,7 +50,7 @@ module matrix_glueball_3d_parameters
         integer(int32) :: stat
 
         ! Define variables to read in from parameter file
-        namelist /params/ FILEPATH, FILENAME, OUTPUT, NCOL, LS, LT, BETA, CONFIG_STEP, &
+        namelist /params/ FILEPATH, FILENAME, LOOP_DATA, OUTPUT, NCOL, LS, LT, BETA, CONFIG_STEP, &
         CONFIG_START, BARE_MASS, TOL_CG, TOL_SVD, MEASURE_PER_BIN, NUM_BINS
 
         ! Read parameters from parameter file

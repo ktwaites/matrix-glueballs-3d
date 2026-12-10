@@ -752,21 +752,18 @@ module D4_states
         class(glueball_state_1d_irrep), intent(inout) :: glueball
 
         integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type
-        integer(int32), allocatable :: number_of_distinct_loops(:), number_of_loops(:), &
-        distinct_loop_index(:), equivalent_index(:,:)
-        logical, allocatable :: distinct_loops(:)
+        integer(int32), allocatable :: number_of_distinct_loops(:), equivalent_index(:,:)
 
         ! Get number of loop types
         number_of_loop_types = size(all_loops)
 
         ! Allocate storage for loop data
-        allocate(number_of_distinct_loops(number_of_loop_types), number_of_loops(number_of_loop_types))
+        allocate(number_of_distinct_loops(number_of_loop_types))
 
         ! Get loop data for each loop type
         do loop_type = 1, number_of_loop_types
             number_of_distinct_loops(loop_type) &
             = all_loops(loop_type)%get_number_of_distinct_loops()
-            number_of_loops(loop_type) = all_loops(loop_type)%get_number_of_loops()
         enddo
 
         ! Set number of distinct loops
@@ -781,46 +778,27 @@ module D4_states
         overall_distinct_loop_index = 0
         do loop_type = 1, number_of_loop_types
             ! Get indices of distinct loops and equivalent indices in this loop type
-            allocate(distinct_loop_index(number_of_loops(loop_type)), &
-            distinct_loops(number_of_loops(loop_type)), &
-            equivalent_index(8, number_of_distinct_loops(loop_type)))
-            distinct_loop_index = all_loops(loop_type)%get_distinct_loop_index()
-            distinct_loops = all_loops(loop_type)%get_distinct_loops()
+            allocate(equivalent_index(8, number_of_distinct_loops(loop_type)))
             equivalent_index = all_loops(loop_type)%get_equivalent_index()
 
             ! Iterate over distinct loops in this loop type
             ! loop_index refers to the index of the loop within the loop_length member, so includes degenerate loops. Therefore max(loop_index) >= number_of_distinct_loops(loop_type).
-            do loop_index = 1, number_of_loops(loop_type)
-                ! If this is a distinct loop, compute its loop coefficients
-                if (distinct_loops(loop_index)) then
-                    ! Update operator_index and check it has not gone out of bounds
-                    overall_distinct_loop_index = overall_distinct_loop_index + 1
-                    if (overall_distinct_loop_index > glueball%number_of_distinct_loops) then
-                        write(*, '(a, 4x, a)') "[Error][get_D4_glueball_1d_irrep_loop_coeff]", &
-                        "operator_index has gone out of bounds"
-                        call mpi_abort(mpi_comm_world, 1, mpierr)
-                    endif
-
-                    ! Check the distinct loop index is valid
-                    if (&
-                        distinct_loop_index(loop_index) < 1 &
-                        .or. distinct_loop_index(loop_index) > number_of_distinct_loops(loop_type)&
-                        ) then
-                        write(*, '(a, 4x, a)') "[Error][get_D4_glueball_1d_irrep_loop_coeff]", &
-                        "distinct loop index must be in the range [1, <number of distinct loops>]"
-                        call mpi_abort(mpi_comm_world, 1, mpierr)
-                    endif
-
-                    ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
-                    glueball%loop_coefficients(:, overall_distinct_loop_index) &
-                    = glueball%factorise_operator(&
-                        equivalent_index(:, distinct_loop_index(loop_index)) &
-                    )
+            do loop_index = 1, number_of_distinct_loops(loop_type)
+                ! Update operator_index and check it has not gone out of bounds
+                overall_distinct_loop_index = overall_distinct_loop_index + 1
+                if (overall_distinct_loop_index > glueball%number_of_distinct_loops) then
+                    write(*, '(a, 4x, a)') "[Error][get_D4_glueball_1d_irrep_loop_coeff]", &
+                    "operator_index has gone out of bounds"
+                    call mpi_abort(mpi_comm_world, 1, mpierr)
                 endif
+
+                ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
+                glueball%loop_coefficients(:, overall_distinct_loop_index) &
+                = glueball%factorise_operator(equivalent_index(:, loop_index))
             enddo
 
             ! Deallocate arrays specific to this loop type
-            deallocate(distinct_loop_index, distinct_loops, equivalent_index)
+            deallocate(equivalent_index)
         enddo
 
         ! Verify all distinct loops contributing to glueball have been calculated
@@ -967,22 +945,19 @@ module D4_states
         class(glueball_state_2d_irrep), intent(inout) :: glueball
 
         integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type
-        integer(int32), allocatable :: number_of_distinct_loops(:), number_of_loops(:), &
-        distinct_loop_index(:), equivalent_index(:,:)
+        integer(int32), allocatable :: number_of_distinct_loops(:), equivalent_index(:,:)
         logical, allocatable :: distinct_loops(:)
 
         ! Get number of loop types
         number_of_loop_types = size(all_loops)
 
         ! Allocate storage for loop data
-        allocate(number_of_distinct_loops(number_of_loop_types), &
-        number_of_loops(number_of_loop_types))
+        allocate(number_of_distinct_loops(number_of_loop_types))
 
         ! Get loop data for each loop type
         do loop_type = 1, number_of_loop_types
             number_of_distinct_loops(loop_type) &
             = all_loops(loop_type)%get_number_of_distinct_loops()
-            number_of_loops(loop_type) = all_loops(loop_type)%get_number_of_loops()
         enddo
 
         ! Set number of distinct loops
@@ -997,59 +972,40 @@ module D4_states
         overall_distinct_loop_index = 0
         do loop_type = 1, number_of_loop_types
             ! Get indices of distinct loops and equivalent indices in this loop type
-            allocate(distinct_loop_index(number_of_loops(loop_type)), &
-            distinct_loops(number_of_loops(loop_type)), &
-            equivalent_index(8, number_of_distinct_loops(loop_type)))
-            distinct_loop_index = all_loops(loop_type)%get_distinct_loop_index()
-            distinct_loops = all_loops(loop_type)%get_distinct_loops()
+            allocate(equivalent_index(8, number_of_distinct_loops(loop_type)))
             equivalent_index = all_loops(loop_type)%get_equivalent_index()
 
             ! Iterate over distinct loops in this loop type
             ! loop_index refers to the index of the loop within the loop_length member, so includes degenerate loops. Therefore max(loop_index) >= number_of_distinct_loops(loop_type).
-            do loop_index = 1, number_of_loops(loop_type)
-                ! If this is a distinct loop, compute its loop coefficients
-                if (distinct_loops(loop_index)) then
-                    ! Update overall_distinct_loop_index and check it has not gone out of bounds
-                    overall_distinct_loop_index = overall_distinct_loop_index + 1
-                    if (overall_distinct_loop_index > glueball%number_of_distinct_loops) then
-                        write(*, '(a, 4x, a)') "[Error][get_D4_glueball_2d_irrep_loop_coeff]", &
-                        "operator_index has gone out of bounds"
-                        call mpi_abort(mpi_comm_world, 1, mpierr)
-                    endif
+            do loop_index = 1, number_of_distinct_loops(loop_type)
+                ! Update overall_distinct_loop_index and check it has not gone out of bounds
+                overall_distinct_loop_index = overall_distinct_loop_index + 1
+                if (overall_distinct_loop_index > glueball%number_of_distinct_loops) then
+                    write(*, '(a, 4x, a)') "[Error][get_D4_glueball_2d_irrep_loop_coeff]", &
+                    "operator_index has gone out of bounds"
+                    call mpi_abort(mpi_comm_world, 1, mpierr)
+                endif
 
-                    ! Check the distinct loop index is valid
-                    if (&
-                        distinct_loop_index(loop_index) < 1 &
-                        .or. distinct_loop_index(loop_index) > number_of_distinct_loops(loop_type)&
-                        ) then
-                        write(*, '(a, 4x, a)') "[Error][get_D4_glueball_2d_irrep_loop_coeff]", &
-                        "distinct loop index must be in the range [1, <number of distinct loops>]"
-                        call mpi_abort(mpi_comm_world, 1, mpierr)
-                    endif
+                ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
+                ! NOTE: these defintions swap the 1+ and 1- defintions wrt to the old code, but this is not an issue as these states should be degenerate on the lattice.
+                glueball%loop_coefficients(:, :, overall_distinct_loop_index) &
+                = glueball%factorise_operator(equivalent_index(:, loop_index))
 
-                    ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
-                    ! NOTE: these defintions swap the 1+ and 1- defintions wrt to the old code, but this is not an issue as these states should be degenerate on the lattice.
-                    glueball%loop_coefficients(:, :, overall_distinct_loop_index) &
-                    = glueball%factorise_operator(&
-                        equivalent_index(:, distinct_loop_index(loop_index)) &
-                    )
-
-                    ! Check if either factorised operator is zero. If one is, it is automatically rejected in the calculation. If neither are zero, we must check for linear-dependence between them
-                    if (any(glueball%loop_coefficients(:, 1, overall_distinct_loop_index) /= 0) &
-                    .and. any(glueball%loop_coefficients(:, 2, overall_distinct_loop_index) /= 0)) then
-                        ! If the vectors are not linearly-independent, take only the first operator by artifically setting the second operator to 0
-                        if (.not. check_integer_LI(&
-                            glueball%loop_coefficients(:, 1, overall_distinct_loop_index), &
-                            glueball%loop_coefficients(:, 2, overall_distinct_loop_index)&
-                        )) then
-                            glueball%loop_coefficients(:, 2, overall_distinct_loop_index) = 0
-                        endif
+                ! Check if either factorised operator is zero. If one is, it is automatically rejected in the calculation. If neither are zero, we must check for linear-dependence between them
+                if (any(glueball%loop_coefficients(:, 1, overall_distinct_loop_index) /= 0) &
+                .and. any(glueball%loop_coefficients(:, 2, overall_distinct_loop_index) /= 0)) then
+                    ! If the vectors are not linearly-independent, take only the first operator by artifically setting the second operator to 0
+                    if (.not. check_integer_LI(&
+                        glueball%loop_coefficients(:, 1, overall_distinct_loop_index), &
+                        glueball%loop_coefficients(:, 2, overall_distinct_loop_index)&
+                    )) then
+                        glueball%loop_coefficients(:, 2, overall_distinct_loop_index) = 0
                     endif
                 endif
             enddo
 
             ! Deallocate arrays specific to this loop type
-            deallocate(distinct_loop_index, distinct_loops, equivalent_index)
+            deallocate(equivalent_index)
         enddo
 
         ! Verify all distinct loops contributing to glueball have been calculated

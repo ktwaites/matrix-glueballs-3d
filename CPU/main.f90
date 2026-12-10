@@ -9,7 +9,7 @@ program main_mpi
         renormalise_links_Gram_Schmidt, &
         average_plaquette
     use staggered_fermion_matrix, only: setup_matrix, get_twisted_propagators
-    use D4_loops, only: loop_length, initialise_all_loops, all_loops
+    use D4_loops, only: loop_length, initialise_all_loops, all_loops, setup_loops
     use D4_states, only: glueball_state_1d_irrep, glueball_state_2d_irrep
 
     implicit none
@@ -83,8 +83,11 @@ program main_mpi
         call setup_matrix()
     endif
 
+    ! Setup loop data
+    call setup_loops()
+
     ! Initialise loops used in calculation
-    call initialise_all_loops(4, load_info=.true.)
+    call load_all_loops(4)
 
     ! Get total number of distinct loops in calculation
     total_number_of_distinct_loops = 0
@@ -421,6 +424,8 @@ program main_mpi
                 write(*, '(a, 9x, a, i0, a, i0)') "[Info][Operators]", "Number of distinct ", num_vertices, &
                 "-site loops = ", num_distinct_loops
             enddo
+            write(*, '(a, 9x, a, i0)') "[Info][Operators]", &
+            "Total number of distinct loops = ", total_number_of_distinct_loops
             write(*, '(a)') " *"
             write(*, '(a)') " *******************************************************"
             write(*, '(a)') " *"

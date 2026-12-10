@@ -1,6 +1,7 @@
 &params
 FILEPATH="/mnt/users/twaitesk/gauge_fields/"
 FILENAME="gauge_field_"
+LOOP_DATA="loop_data/"
 OUTPUT="run1/"
 NCOL=2
 LS=40

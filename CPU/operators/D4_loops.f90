@@ -22,6 +22,7 @@ module D4_loops
         logical, allocatable :: distinct_loops(:) ! Labels as to which sets of loops are degenerate with others
         integer(int32), allocatable :: distinct_loop_index(:) ! Provides mapping of indices from [1,...,<number of loops>] to [1,...,<number of distinct loops>]. This is used to access the correct element of equivalent_index.
         integer(int32), allocatable :: equivalent_index(:,:) ! Labels as to which transformations are degenerate in a set of symmetry transformations of a given loop
+        logical :: compressed_storage = .false. ! Flag that is TRUE if only distinct loops are stored in arrays. This is the case if loop data is loaded from storage, and should always be true in any large calculation.
 
         contains
             procedure :: init=>init_loop
@@ -185,29 +186,19 @@ module D4_loops
         enddo
     end subroutine
 
-    ! Allocate and setup all loops with given number of vertices
-    subroutine initialise_all_loops(max_number_of_vertices, load_info)
+    ! Create all loops by finding vertices of all loops up to a given number of vertices
+    subroutine create_all_loops(max_number_of_vertices)
         implicit none
         integer, intent(in) :: max_number_of_vertices
-        logical, intent(in), optional :: load_info
 
         integer(int32) :: points_per_axis, number_of_vertices, number_of_loops
         integer(int32) :: loop_index, vertex, remaining_index
-        integer(int32) :: load_error
         character(len=32) :: loop_set_name
         integer(int32), allocatable :: vertex_coordinates(:,:,:)
-        logical :: load_info_
-
-        ! By default, create new loop data
-        if (present(load_info)) then
-            load_info_ = load_info
-        else
-            load_info_ = .false.
-        endif
 
         ! Verify lattice has positive extent
         if (LS <= 0) then
-            write(*, '(a, 4x, a)') "[Error]{initialise_all_loops]", &
+            write(*, '(a, 4x, a)') "[Error][create_all_loops]", &
             'lattice size must be positive'
             error stop
         endif
@@ -220,12 +211,13 @@ module D4_loops
         number_of_loops = 1
         do number_of_vertices = 2, max_number_of_vertices
             if (number_of_loops > huge(number_of_loops) / points_per_axis / points_per_axis) then
-                write(*, '(a, 4x, a)') "[Error][initialise_all_loops]", &
+                write(*, '(a, 4x, a)') "[Error][create_all_loops]", &
                 'loop count exceeds integer range'
             endif
             number_of_loops = number_of_loops * points_per_axis * points_per_axis
         enddo
 
+        if (allocated(all_loops)) deallocate(all_loops)
         allocate(all_loops(max_number_of_vertices))
         do number_of_vertices = max_number_of_vertices, 1, -1
             ! Allocate vertex_coordinates to contain coordinates of all loops
@@ -251,23 +243,52 @@ module D4_loops
             ! Initialise loop with vertex coordinates found
             call all_loops(number_of_vertices)%init(&
                 loop_set_name, &
-                load_info=load_info_, &
-                vertex_coords=vertex_coordinates, &
-                ierr=load_error &
+                vertex_coords=vertex_coordinates &
             )
-
-            ! If loop data was intended to be loaded and was not, throw an error
-            if (load_info_ .and. load_error /= 0) then
-                write(*, '(a, 4x, a, a)') "[Error][initialise_all_loops]", &
-                "Failed to load loop info for ", trim(loop_set_name)
-                error stop
-            endif
 
             ! Deallocate vertex coordinates ready for next length loops
             deallocate(vertex_coordinates)
 
             ! The next length has one fewer free vertex.
             number_of_loops = number_of_loops / points_per_axis / points_per_axis
+        enddo
+    end subroutine
+
+    ! Allocate and load data for all loops with given number of vertices
+    subroutine load_all_loops(max_number_of_vertices)
+        implicit none
+        integer, intent(in) :: max_number_of_vertices
+
+        integer(int32) :: number_of_vertices
+        integer(int32) :: load_error
+        character(len=32) :: loop_set_name
+
+        ! Verify lattice has positive extent
+        if (LS <= 0) then
+            write(*, '(a, 4x, a)') "[Error][load_all_loops]", &
+            'lattice size must be positive'
+            error stop
+        endif
+
+        ! Load loop data for all requested loops
+        allocate(all_loops(max_number_of_vertices))
+        do number_of_vertices = max_number_of_vertices, 1, -1
+            ! Define loop set name
+            write(loop_set_name, '(a,i0,a)') 'all_loops_', number_of_vertices, '_vertices'
+
+            ! Initialise loop with vertex coordinates found
+            call all_loops(number_of_vertices)%init(&
+                loop_set_name, &
+                load_info=.true., &
+                ierr=load_error &
+            )
+
+            ! If loop data was intended to be loaded and was not, throw an error
+            if (load_error /= 0) then
+                write(*, '(a, 4x, a, a)') "[Error][load_all_loops]", &
+                "Failed to load loop info for ", trim(loop_set_name)
+                error stop
+            endif
         enddo
     end subroutine
 
@@ -368,6 +389,13 @@ module D4_loops
         integer(int32) :: g, x, y, i
         logical :: calculate_all_
 
+        ! This function must only be called if storage if identical loops are included in storage
+        if (loops%compressed_storage) then
+            write(*, '(a, 4x, a)') "[Error][loop_propagator]", &
+            "Loops should only be calculated on only the untwisted configuration in loop setup"
+            error stop
+        endif
+
         if (.not. allocated(loops%distinct_loops)) then
             write(*, '(a, 4x, a)') "[Error][loop_propagator]", &
             'initialize loops first'
@@ -434,6 +462,7 @@ module D4_loops
     end function
 
     ! Calculate loop propagator on all twisted configurations
+    ! Function should only be called when loop data has been loaded from a file, so only data about distinct loops is stored. Therefore loop_index iterates through all loops in storage, which are automatically all distinct.
     function loop_twisted_propagator(loops, loop_index, twisted_propagators, calculate_all) result(loop)
         implicit none
         class(loop_length), intent(inout) :: loops
@@ -446,6 +475,14 @@ module D4_loops
         integer(int32), allocatable :: transformed_coords(:,:), coords(:,:), sites(:)
         integer(int32) :: g, x, y, i
         logical :: calculate_all_
+
+        ! This function should only be called if loops have been loaded from a file, and so only data about distinct loops is kept
+        if (.not. loops%compressed_storage) then
+            write(*, '(a, 4x, a, a)') "[Error][loop_twisted_propagator]", &
+            "Loops should only be calculated on all twisted configurations using this function", &
+            " if loop data is in compressed format"
+            error stop
+        endif
 
         if (.not. allocated(loops%distinct_loops)) then
             write(*, '(a, 4x, a)') "[Error][loop_propagator]", &
@@ -476,7 +513,7 @@ module D4_loops
         ! Calculate all symmetry transformations and translations of the loop defined by vertex_coordinates
         do g = 1, 8
             ! Ignore symmetry transfomations that are not needed
-            if (calculate_all_ .or. loops%equivalent_index(g, loops%distinct_loop_index(loop_index)) == 0) then
+            if (calculate_all_ .or. loops%equivalent_index(g, loop_index) == 0) then
                 ! Transform loop by symmetry transformation indexed by g
                 call transform_loop_vertices(loops%vertex_coordinates(:, :, loop_index), g, transformed_coords)
 
@@ -529,6 +566,7 @@ module D4_loops
     end function
 
     ! Calculate zero-momentum glueball-winding loops for given loop set
+    ! Function should only be called when loop data has been loaded from a file, so only data about distinct loops is stored. Therefore loop_index iterates through all loops in storage, which are automatically all distinct.
     function get_glueball_loops(loops, loop_index, loop) result(glueball_loops)
         implicit none
         class(loop_length), intent(inout) :: loops
@@ -536,23 +574,20 @@ module D4_loops
         complex(real64), intent(in) :: loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
         complex(real64) :: glueball_loops(2, 8)
 
-        integer(int32) :: n_x, n_y, x, y, g, distinct_loop_index
+        integer(int32) :: n_x, n_y, x, y, g
         complex(real64) :: winding_sum(LS, LS)
         real(real64) :: lattice_sum(2)
 
-        ! Get distinct loop index
-        distinct_loop_index = loops%distinct_loop_index(loop_index)
-
-        ! Check this is a distinct loop
-        if (distinct_loop_index == 0) then
-            write(*, '(a, 4x, a)') "[Error][get_glueball_loops]", &
-            "loop_index provided is not a distinct loop"
+        ! This function should only be called if loops have been loaded from a file, and so only data about distinct loops is kept
+        if (.not. loops%compressed_storage) then
+            write(*, '(a, 4x, a, a)') "[Error][get_glueball_loops]", &
+            "Glueball loops should only be calculated if loop data is in compressed format"
             error stop
         endif
 
         ! Calculate all independant loops in the given set
         do g = 1, 8
-            if (loops%equivalent_index(g, distinct_loop_index) == 0) then
+            if (loops%equivalent_index(g, loop_index) == 0) then
                 ! Calculate winding sum
                 winding_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
                 do n_y = 0, NCOL-1
@@ -580,6 +615,7 @@ module D4_loops
     end function
 
     ! Calculate all zero-momentum torelon x-winding loops for given loop set
+    ! Function should only be called when loop data has been loaded from a file, so only data about distinct loops is stored. Therefore loop_index iterates through all loops in storage, which are automatically all distinct.
     function get_torelon_loops(loops, loop_index, loop) result(torelon_loops)
         implicit none
         class(loop_length), intent(inout) :: loops
@@ -587,23 +623,20 @@ module D4_loops
         complex(real64), intent(in) :: loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
         complex(real64) :: torelon_loops(2, 8)
 
-        integer(int32) :: n_x, n_y, x, y, g, distinct_loop_index
+        integer(int32) :: n_x, n_y, x, y, g
         complex(real64) :: winding_sum(LS, LS)
         real(real64) :: lattice_sum(2)
 
-        ! Get distinct loop index
-        distinct_loop_index = loops%distinct_loop_index(loop_index)
-
-        ! Check this is a distinct loop
-        if (distinct_loop_index == 0) then
-            write(*, '(a, 4x, a)') "[Error][get_glueball_loops]", &
-            "loop_index provided is not a distinct loop"
+        ! This function should only be called if loops have been loaded from a file, and so only data about distinct loops is kept
+        if (.not. loops%compressed_storage) then
+            write(*, '(a, 4x, a, a)') "[Error][get_torelon_loops]", &
+            "Torelon loops should only be calculated if loop data is in compressed format"
             error stop
         endif
 
         ! Calculate all independant loops in the given set
         do g = 1, 8
-            if (loops%equivalent_index(g, distinct_loop_index) == 0) then
+            if (loops%equivalent_index(g, loop_index) == 0) then
                 ! Calculate winding sum
                 winding_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
                 do concurrent (n_x = 0:NCOL-1, n_y = 0:NCOL-1)
@@ -627,6 +660,7 @@ module D4_loops
     end function
 
     ! Calculate all nonzero-momentum torelon x-winding loops for given loop set
+    ! Function should only be called when loop data has been loaded from a file, so only data about distinct loops is stored. Therefore loop_index iterates through all loops in storage, which are automatically all distinct.
     function get_torelon_momentum_loops(loops, loop_index, loop, momentum) &
         result(torelon_momentum_loops)
         implicit none
@@ -635,23 +669,20 @@ module D4_loops
         complex(real64), intent(in) :: loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
         complex(real64) :: torelon_momentum_loops(2, 8)
 
-        integer(int32) :: n_x, n_y, x, y, g, distinct_loop_index
+        integer(int32) :: n_x, n_y, x, y, g
         complex(real64) :: winding_sum(LS, LS)
         complex(real64) :: lattice_sum(2)
 
-        ! Get distinct loop index
-        distinct_loop_index = loops%distinct_loop_index(loop_index)
-
-        ! Check this is a distinct loop
-        if (distinct_loop_index == 0) then
-            write(*, '(a, 4x, a)') "[Error][get_glueball_loops]", &
-            "loop_index provided is not a distinct loop"
+        ! This function should only be called if loops have been loaded from a file, and so only data about distinct loops is kept
+        if (.not. loops%compressed_storage) then
+            write(*, '(a, 4x, a, a)') "[Error][get_torelon_momentum_loops]", &
+            "Torelon loops should only be calculated if loop data is in compressed format"
             error stop
         endif
 
         ! Calculate all independant loops in the given set
         do g = 1, 8
-            if (loops%equivalent_index(g, distinct_loop_index) == 0) then
+            if (loops%equivalent_index(g, loop_index) == 0) then
                 ! Calculate winding sum
                 winding_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
                 do concurrent (n_x = 0:NCOL-1, n_y = 0:NCOL-1)
@@ -696,24 +727,31 @@ module D4_loops
         class(loop_length), intent(inout) :: loops
         integer(int32), intent(out) :: ierr
 
-        integer :: unit, close_status, int_units, logical_units
-        integer(int32) :: file_ls, nvertices, nloops, i, g, n, ndistinct
+        integer :: unit, close_status, int_units
+        integer(int32) :: file_ls, nvertices, nloops, g, i
         integer(int64) :: file_units, header_units, per_loop_units, remaining_units
-        integer(int32), allocatable :: coordinates(:,:,:), mapping(:), equivalent(:,:)
-        logical, allocatable :: distinct(:)
+        integer(int32), allocatable :: coordinates(:,:,:), equivalent(:,:)
         character(len=255) :: msg
 
         ! Read into temporary arrays so a failed load leaves the object unchanged.
-        open(newunit=unit, file="loop_info_" // trim(loops%identifier) // ".dat", &
-        form='unformatted', access='stream', &
-        status='old', action='read', iostat=ierr, iomsg=msg)
+        open(&
+            newunit=unit, &
+            file=trim(LOOP_DATA) // "loop_info_" // trim(loops%identifier) // ".dat", &
+            form='unformatted', &
+            access='stream', &
+            status='old', &
+            action='read', &
+            iostat=ierr, &
+            iomsg=msg&
+        )
         if (ierr /= 0) then
             write(*, '(a, 4x, a)') "[Error][load_loop_info]", msg
             return
         endif
-
         inquire(unit=unit, size=file_units, iostat=ierr, iomsg=msg)
         if (ierr /= 0) call print_load_error(unit, msg, close_status)
+
+        ! Read LS from file and check against expected value
         read(unit, iostat=ierr, iomsg=msg) file_ls
         if (ierr /= 0) call print_load_error(unit, msg, close_status)
         if (file_ls /= LS) then
@@ -721,10 +759,16 @@ module D4_loops
             write(msg, '(a,i0,a,i0)') 'Lattice size in file is ', file_ls, ', expected ', LS
             call print_load_error(unit, msg, close_status)
         endif
+
+        ! Read number of vertices from file and save in temporary storage
         read(unit, iostat=ierr, iomsg=msg) nvertices
         if (ierr /= 0) call print_load_error(unit, msg, close_status)
+
+        ! Read number of (distinct) loops and save in temporary storage
         read(unit, iostat=ierr, iomsg=msg) nloops
         if (ierr /= 0) call print_load_error(unit, msg, close_status)
+
+        ! Validate numbers of loops and vertices are sensible values
         if (nvertices < 0 .or. nloops < 0 .or. (nloops > 0 .and. nvertices == 0)) then
             ierr = 1
             msg = 'Invalid vertex or loop count in file'
@@ -734,9 +778,8 @@ module D4_loops
         ! Bound dimensions by the stream size before allocating. IOLENGTH and
         ! SIZE use file storage units, so this matches the existing file format.
         inquire(iolength=int_units) nvertices
-        inquire(iolength=logical_units) .false.
         header_units = 3_int64 * int_units
-        per_loop_units = 2_int64 * int_units * int(nvertices, int64) + logical_units
+        per_loop_units = 2_int64 * int_units * int(nvertices, int64)
         if (file_units < header_units) then
             ierr = 1
             msg = 'Invalid loop information file size'
@@ -748,25 +791,31 @@ module D4_loops
             call print_load_error(unit, msg, close_status)
         endif
 
-        allocate(coordinates(2, nvertices, nloops), distinct(nloops), mapping(nloops), &
-                 stat=ierr, errmsg=msg)
-        if (ierr /= 0) call print_load_error(unit, msg, close_status)
-        read(unit, iostat=ierr, iomsg=msg) coordinates
-        if (ierr /= 0) call print_load_error(unit, msg, close_status)
-        read(unit, iostat=ierr, iomsg=msg) distinct
+        ! Allocate temporary storage for vertex coordinates
+        allocate(coordinates(2, nvertices, nloops), stat=ierr, errmsg=msg)
         if (ierr /= 0) call print_load_error(unit, msg, close_status)
 
-        ndistinct = count(distinct)
+        ! Read vertex coordinates of distinct loops from file
+        read(unit, iostat=ierr, iomsg=msg) coordinates
+        if (ierr /= 0) call print_load_error(unit, msg, close_status)
+
+        ! Check amount of data in file matches expected size of equivalent_index
         remaining_units = file_units - header_units - int(nloops, int64) * per_loop_units
-        if (remaining_units /= 8_int64 * int_units * int(ndistinct, int64)) then
+        if (remaining_units /= 8_int64 * int_units * int(nloops, int64)) then
             ierr = 1
             msg = 'Invalid or incomplete equivalence data in file'
             call print_load_error(unit, msg, close_status)
         endif
-        allocate(equivalent(8, ndistinct), stat=ierr, errmsg=msg)
+
+        ! Allocate temporary storage for equivalent indices
+        allocate(equivalent(8, nloops), stat=ierr, errmsg=msg)
         if (ierr /= 0) call print_load_error(unit, msg, close_status)
+
+        ! Read equivalent indices from file
         read(unit, iostat=ierr, iomsg=msg) equivalent
         if (ierr /= 0) call print_load_error(unit, msg, close_status)
+
+        ! Check elements of trial equivalent_index array are valid
         do g = 1, 8
             if (any(equivalent(g,:) < 0) .or. any(equivalent(g,:) >= g)) then
                 ierr = 1
@@ -775,14 +824,7 @@ module D4_loops
             endif
         enddo
 
-        mapping = 0
-        n = 0
-        do i = 1, nloops
-            if (distinct(i)) then
-                n = n + 1
-                mapping(i) = n
-            endif
-        enddo
+        ! Close file
         close(unit, iostat=ierr, iomsg=msg)
         if (ierr /= 0) then
             write(*, '(a, 4x, a)') '[Error][load_loop_info]', trim(msg)
@@ -792,21 +834,31 @@ module D4_loops
         ! Assign read data to loops
         loops%number_of_vertices = nvertices
         loops%number_of_loops = nloops
-        loops%number_of_distinct_loops = count(distinct)
+        loops%number_of_distinct_loops = nloops
         call move_alloc(coordinates, loops%vertex_coordinates)
-        call move_alloc(distinct, loops%distinct_loops)
-        call move_alloc(mapping, loops%distinct_loop_index)
         call move_alloc(equivalent, loops%equivalent_index)
+
+        ! Allocate distinct_loops and distinct_loop_index arrays
+        allocate(loops%distinct_loop_index(nloops), loops%distinct_loops(nloops))
+
+        ! Populate distinct loop arrays so that every loop is distinct
+        loops%distinct_loop_index = [(i, i = 1, nloops)]
+        loops%distinct_loops = .true.
+
+        ! Set compressed storage flag
+        loops%compressed_storage = .true.
         return
     end subroutine load_loop_info
 
     ! Save loop degeneracy info to file
+    ! Only save info about distinct loops, discarding info about non-distinct loops
     subroutine save_loop_info(loops)
         implicit none
         class(loop_length), intent(inout) :: loops
 
-        integer(int32) :: ierr
+        integer(int32) :: ierr, loop_index, distinct_loop_index
         character(len=255) :: msg
+        integer(int32), allocatable :: distinct_vertex_coordinates(:,:,:)
 
         ! Check arrays are allocated
         if (.not.allocated(loops%vertex_coordinates)) then
@@ -825,9 +877,50 @@ module D4_loops
             error stop
         endif
 
+        !! Create array of vertex coordinates of only distinct loops
+        ! Allocate distinct vertex coordinates array
+        allocate(distinct_vertex_coordinates(2, loops%number_of_vertices, loops%number_of_distinct_loops))
+
+        ! Loop over all loop sets in class
+        distinct_loop_index = 0
+        do loop_index = 1, loops%number_of_loops
+            ! Only save vertex coordinates of distinct loops
+            if (loops%distinct_loops(loop_index)) then
+                ! Advance distinct loop counter
+                distinct_loop_index = distinct_loop_index + 1
+
+                ! Check distinct loop counter has not gone out of bounds
+                if (distinct_loop_index > loops%number_of_distinct_loops) then
+                    write(*, '(a, 4x, a)') "[Error][save_loop_info]", &
+                    "Too many distinct loops accessed when creating distinct_vertex_coordinates"
+                    error stop
+                endif
+
+                ! Add vertex coordinates to temporary storage array
+                distinct_vertex_coordinates(:, :, distinct_loop_index) &
+                = loops%vertex_coordinates(:, :, loop_index)
+            endif
+        enddo
+
+        ! Check all distinct loops have been accessed
+        if (distinct_loop_index /= loops%number_of_distinct_loops) then
+            write(*, '(a, 4x, a)') "[Error][save_loop_info]", &
+            "Could not access all distinct loops when creating distinct_vertex_coordinates"
+            error stop
+        endif
+
+        !! Save data to file
         ! Open file
-        open(10, file="loop_info_" // trim(loops%identifier) // ".dat", form='unformatted', access='stream', &
-        status='replace', action='write', iostat=ierr, iomsg=msg)
+        open(&
+            10, &
+            file=trim(LOOP_DATA) // "loop_info_" // trim(loops%identifier) // ".dat", &
+            form='unformatted', &
+            access='stream', &
+            status='replace', &
+            action='write', &
+            iostat=ierr, &
+            iomsg=msg&
+        )
         if (ierr /= 0) then
             write(*, '(a, 4x, a)') "[Error][load_loop_info]", msg
             return
@@ -836,15 +929,12 @@ module D4_loops
         ! Write parameters to file
         write(10) LS
         write(10) loops%number_of_vertices
-        write(10) loops%number_of_loops
+        write(10) loops%number_of_distinct_loops
 
-        ! Read vertex_coordinates
-        write(10) loops%vertex_coordinates
+        ! Write vertex cooridnates of distinct loops to file
+        write(10) distinct_vertex_coordinates
 
-        ! Read distinct_loops
-        write(10) loops%distinct_loops
-
-        ! Read equivalent_index
+        ! Write equivalent_index array (already only contains info about distinct loops)
         write(10) loops%equivalent_index
 
         ! Close file
@@ -873,12 +963,14 @@ module D4_loops
                     if (present(ierr)) then
                         call loops%load_loop_info(ierr)
                     else
-                        write(*, '(a, 4x, a)') "[Error][init_loop]", "ierr must be passed alognside load_info"
+                        write(*, '(a, 4x, a)') "[Error][init_loop]", "ierr must be passed alongside load_info"
                         error stop
                     endif
 
                     ! If successful, leave function
                     if (ierr == 0) then
+                        ! Declare storage as being compressed
+                        loops%compressed_storage = .true.
                         return
                     else
                         write(*, '(a, 4x, a)') "[Warning][init_loop]", &
@@ -918,6 +1010,9 @@ module D4_loops
 
             ! Save info code as 1 if supplied
             if (present(ierr)) ierr = 1
+
+            ! Declare storage as being uncompressed
+            loops%compressed_storage = .false.
         else
             ! Attempt to load info from file
             if (present(load_info)) then
@@ -932,6 +1027,8 @@ module D4_loops
 
                     ! If successful, leave function
                     if (ierr == 0) then
+                        ! Declare storage as being compressed
+                        loops%compressed_storage = .true.
                         return
                     else
                         write(*, '(a, 4x, a)') "[Error][init_loop]", &
@@ -955,6 +1052,13 @@ module D4_loops
         implicit none
         class(loop_length), intent(inout) :: loops
         integer(int32) :: i, n
+
+        ! This function must only be called if storage if identical loops are included in storage
+        if (loops%compressed_storage) then
+            write(*, '(a, 4x, a)') "[Error][reset_loop_classification]", &
+            "Loops can only be reclassified if identical loops are potentially in storage"
+            error stop
+        endif
 
         ! Allocate distinct_loop_index and equivalent_index
         if (allocated(loops%distinct_loop_index)) deallocate(loops%distinct_loop_index)
@@ -1097,6 +1201,13 @@ module D4_loops
         integer(int32) :: transformed_coordinates(2, loops%number_of_vertices, 8)
         logical :: allow_reversal_
 
+        ! This function must only be called if storage if identical loops are included in storage
+        if (loops%compressed_storage) then
+            write(*, '(a, 4x, a)') "[Error][path_intraloop_degeneracy]", &
+            "Loop degeneracies can only be found if identical loops are potentially in storage"
+            error stop
+        endif
+
         ! Verify distinct_loops has been allocated
         if (.not. allocated(loops%distinct_loops)) then
             write(*, '(a, 4x, a)') "[Error][path_intraloop_degeneracy]", &
@@ -1206,6 +1317,13 @@ module D4_loops
         integer(int32) :: j, i, g
         integer(int32) :: transformed_coordinates(2, loops%number_of_vertices, 8)
         logical :: allow_reversal_, changed
+
+        ! This function must only be called if storage if identical loops are included in storage
+        if (loops%compressed_storage) then
+            write(*, '(a, 4x, a)') "[Error][path_interloop_degeneracy]", &
+            "Loop degeneracies can only be found if identical loops are potentially in storage"
+            error stop
+        endif
 
         ! Verify distinct_loops has been allocated
         if (.not. allocated(loops%distinct_loops)) then
@@ -1361,6 +1479,13 @@ module D4_loops
 
         complex(real64) :: phi(LS, LS, 8)
         integer(int32) :: i
+
+        ! This function must only be called if storage if identical loops are included in storage
+        if (loops%compressed_storage) then
+            write(*, '(a, 4x, a)') "[Error][get_degeneracies]", &
+            "Loop degeneracies can only be found if identical loops are potentially in storage"
+            error stop
+        endif
 
         ! Check distinct_loops has been allocated
         if (.not. allocated(loops%distinct_loops)) then
