@@ -26,8 +26,10 @@ module D4_states
         integer(int32) :: number_of_operators = 0 ! Number of operators projecting onto this state in the calculation
 
         ! MPI variables
-        type(mpi_status), allocatable :: recv_status(:), send_status(:)
-        type(mpi_request), allocatable :: recv_request(:), send_request(:)
+        type(mpi_status) ::  send_status
+        type(mpi_request) :: send_request
+        type(mpi_status), allocatable :: recv_status(:)
+        type(mpi_request), allocatable :: recv_request(:)
         logical :: all_measurements_complete
 
         ! Measurement variables
@@ -279,7 +281,7 @@ module D4_states
             state%corr_matrix = cmplx(0.0_real64, 0.0_real64, kind=real64)
 
             ! MPI communication arrays
-            allocate(state%recv_status(LT), state%recv_request(LT))
+            allocate(state%recv_status(num_workers), state%recv_request(num_workers))
             state%recv_request = mpi_request_null
         else
             ! Measurement storage arrays
@@ -287,16 +289,14 @@ module D4_states
             state%operators = cmplx(0.0_real64, 0.0_real64, kind=real64)
 
             ! MPI communication arrays
-            allocate(state%send_status(my_t_start : my_t_stop), state%send_request(my_t_start : my_t_stop))
             state%send_request = mpi_request_null
         endif
     end subroutine
 
     ! Reset measurement variables operator_index and operators, ready for the next measurement to take place
-    subroutine reset_operators(state, t)
+    subroutine reset_operators(state)
         implicit none
         class(D4_state), intent(inout) :: state
-        integer(int32), intent(in), optional :: t
 
         ! Check operator_index has not gone out of bounds on the previous measurement
         if (state%operator_index > state%number_of_operators) then
@@ -309,33 +309,14 @@ module D4_states
         state%operator_index = 0
 
         ! Reset operators to zero
-        if (present(t)) then
-            ! Check this has been called on worker rank
-            if (my_rank == 0) then
-                write(*, '(a, 4x, a)') "[Error][reset_operators]", &
-                "Cannot reset operators on master rank"
-                call mpi_abort(mpi_comm_world, 1, mpierr)
-            endif
-
-            ! Check t is within bounds
-            if (t < my_t_start .or. t > my_t_stop) then
-                write(*, '(a, 4x, a)') "[Error][reset_operators]", &
-                "Input time slice out of bounds on this rank"
-                call mpi_abort(mpi_comm_world, 1, mpierr)
-            endif
-
-            ! Reset operators for this time slice
-            state%operators(:, :, t) = cmplx(0.0_real64, 0.0_real64, kind=real64)
-        else
-            state%operators = cmplx(0.0_real64, 0.0_real64, kind=real64)
-        endif
+        state%operators = cmplx(0.0_real64, 0.0_real64, kind=real64)
     end subroutine
 
     ! Send operators from worker rank to master rank
-    subroutine send_operators(state, t)
+    subroutine send_operators(state, number_of_time_slices)
         implicit none
         class(D4_state), intent(inout), asynchronous :: state
-        integer(int32), intent(in) :: t
+        integer(int32), intent(in) :: number_of_time_slices
 
         ! Check send request is called on worker rank
         if (my_rank == 0) then
@@ -351,24 +332,27 @@ module D4_states
             call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
-        ! Send operators to master rank (with tag t)
-        call mpi_isend(&
-            state%operators(1, 1, t), &
-            2 * state%number_of_operators, &
-            mpi_complex16, &
-            0, &
-            t, &
-            mpi_comm_world, &
-            state%send_request(t), &
-            mpierr &
-        )
+        ! Send operators to master rank (with tag 0)
+        if (state%number_of_operators /= 0) then
+            call mpi_isend(&
+                state%operators, &
+                2 * state%number_of_operators * number_of_time_slices, &
+                mpi_complex16, &
+                0, &
+                0, &
+                mpi_comm_world, &
+                state%send_request, &
+                mpierr &
+            )
+        else
+            state%send_request = mpi_request_null
+        endif
     end subroutine
 
     ! Wait for all operators to finish sending to master rank
-    subroutine wait_send_operators(state, number_of_time_slices)
+    subroutine wait_send_operators(state)
         implicit none
         class(D4_state), intent(inout), asynchronous :: state
-        integer(int32), intent(in) :: number_of_time_slices
 
         ! Check this is being call on a worker rank
         ! Check send request is called on worker rank
@@ -379,7 +363,7 @@ module D4_states
         endif
 
         ! Wait for all send requests to clear
-        call mpi_waitall(number_of_time_slices, state%send_request, state%send_status, mpierr)
+        call mpi_wait(state%send_request, state%send_status, mpierr)
     end subroutine
 
     ! Recieve operators on master rank from worker rank
@@ -387,7 +371,7 @@ module D4_states
         implicit none
         class(D4_state), intent(inout), asynchronous :: state
 
-        integer(int32) :: t
+        integer(int32) :: t, rank
 
         ! Check recieve request is called on master rank
         if (my_rank /= 0) then
@@ -397,19 +381,25 @@ module D4_states
         endif
 
         ! Recieve operators from all ranks
-        do t = 1, LT
-            ! Recieve operators (with tag t)
-            call mpi_irecv(&
-                state%operators(1, 1, t), &
-                2 * state%number_of_operators, &
-                mpi_complex16, &
-                rank_lookup_table(t), &
-                t, &
-                mpi_comm_world, &
-                state%recv_request(t), &
-                mpierr &
-            )
-        enddo
+        if (state%number_of_operators /= 0) then
+            t = 1
+            do rank = 1, num_workers
+                ! Recieve operators from current rank (with tag 0)
+                call mpi_irecv(&
+                    state%operators(1, 1, t), &
+                    2 * state%number_of_operators * rank_LT(rank), &
+                    mpi_complex16, &
+                    rank, &
+                    0, &
+                    mpi_comm_world, &
+                    state%recv_request(rank), &
+                    mpierr &
+                )
+                t = t + rank_LT(rank)
+            enddo
+        else
+            state%recv_request = mpi_request_null
+        endif
     end subroutine
 
     ! Test whether all operators have been recieved yet
@@ -426,7 +416,7 @@ module D4_states
 
         ! Test if all operator recieves have completed
         call mpi_testall(&
-            LT, &
+            num_workers, &
             state%recv_request, &
             state%all_measurements_complete, &
             state%recv_status, &
@@ -456,7 +446,7 @@ module D4_states
         endif
 
         ! Wait for all operators to be recieved
-        call mpi_waitall(LT, state%recv_request, state%recv_status, mpierr)
+        call mpi_waitall(num_workers, state%recv_request, state%recv_status, mpierr)
     end subroutine
 
     ! Update vevs with most recent operator measurement
@@ -946,7 +936,6 @@ module D4_states
 
         integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type
         integer(int32), allocatable :: number_of_distinct_loops(:), equivalent_index(:,:)
-        logical, allocatable :: distinct_loops(:)
 
         ! Get number of loop types
         number_of_loop_types = size(all_loops)

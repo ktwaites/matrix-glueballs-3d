@@ -213,6 +213,7 @@ module D4_loops
             if (number_of_loops > huge(number_of_loops) / points_per_axis / points_per_axis) then
                 write(*, '(a, 4x, a)') "[Error][create_all_loops]", &
                 'loop count exceeds integer range'
+                error stop
             endif
             number_of_loops = number_of_loops * points_per_axis * points_per_axis
         enddo
@@ -749,30 +750,44 @@ module D4_loops
             return
         endif
         inquire(unit=unit, size=file_units, iostat=ierr, iomsg=msg)
-        if (ierr /= 0) call print_load_error(unit, msg, close_status)
+        if (ierr /= 0) then
+            call print_load_error(unit, msg, close_status)
+            return
+        endif
 
         ! Read LS from file and check against expected value
         read(unit, iostat=ierr, iomsg=msg) file_ls
-        if (ierr /= 0) call print_load_error(unit, msg, close_status)
+        if (ierr /= 0) then
+            call print_load_error(unit, msg, close_status)
+            return
+        endif
         if (file_ls /= LS) then
             ierr = 1
             write(msg, '(a,i0,a,i0)') 'Lattice size in file is ', file_ls, ', expected ', LS
             call print_load_error(unit, msg, close_status)
+            return
         endif
 
         ! Read number of vertices from file and save in temporary storage
         read(unit, iostat=ierr, iomsg=msg) nvertices
-        if (ierr /= 0) call print_load_error(unit, msg, close_status)
+        if (ierr /= 0) then
+            call print_load_error(unit, msg, close_status)
+            return
+        endif
 
         ! Read number of (distinct) loops and save in temporary storage
         read(unit, iostat=ierr, iomsg=msg) nloops
-        if (ierr /= 0) call print_load_error(unit, msg, close_status)
+        if (ierr /= 0) then
+            call print_load_error(unit, msg, close_status)
+            return
+        endif
 
         ! Validate numbers of loops and vertices are sensible values
         if (nvertices < 0 .or. nloops < 0 .or. (nloops > 0 .and. nvertices == 0)) then
             ierr = 1
             msg = 'Invalid vertex or loop count in file'
             call print_load_error(unit, msg, close_status)
+            return
         endif
 
         ! Bound dimensions by the stream size before allocating. IOLENGTH and
@@ -784,20 +799,28 @@ module D4_loops
             ierr = 1
             msg = 'Invalid loop information file size'
             call print_load_error(unit, msg, close_status)
+            return
         endif
         if (int(nloops, int64) > (file_units - header_units) / per_loop_units) then
             ierr = 1
             msg = 'Loop dimensions exceed the data in the file'
             call print_load_error(unit, msg, close_status)
+            return
         endif
 
         ! Allocate temporary storage for vertex coordinates
         allocate(coordinates(2, nvertices, nloops), stat=ierr, errmsg=msg)
-        if (ierr /= 0) call print_load_error(unit, msg, close_status)
+        if (ierr /= 0) then
+            call print_load_error(unit, msg, close_status)
+            return
+        endif
 
         ! Read vertex coordinates of distinct loops from file
         read(unit, iostat=ierr, iomsg=msg) coordinates
-        if (ierr /= 0) call print_load_error(unit, msg, close_status)
+        if (ierr /= 0) then
+            call print_load_error(unit, msg, close_status)
+            return
+        endif
 
         ! Check amount of data in file matches expected size of equivalent_index
         remaining_units = file_units - header_units - int(nloops, int64) * per_loop_units
@@ -805,15 +828,22 @@ module D4_loops
             ierr = 1
             msg = 'Invalid or incomplete equivalence data in file'
             call print_load_error(unit, msg, close_status)
+            return
         endif
 
         ! Allocate temporary storage for equivalent indices
         allocate(equivalent(8, nloops), stat=ierr, errmsg=msg)
-        if (ierr /= 0) call print_load_error(unit, msg, close_status)
+        if (ierr /= 0) then
+            call print_load_error(unit, msg, close_status)
+            return
+        endif
 
         ! Read equivalent indices from file
         read(unit, iostat=ierr, iomsg=msg) equivalent
-        if (ierr /= 0) call print_load_error(unit, msg, close_status)
+        if (ierr /= 0) then
+            call print_load_error(unit, msg, close_status)
+            return
+        endif
 
         ! Check elements of trial equivalent_index array are valid
         do g = 1, 8
@@ -821,6 +851,7 @@ module D4_loops
                 ierr = 1
                 msg = 'Invalid equivalence index in file'
                 call print_load_error(unit, msg, close_status)
+                return
             endif
         enddo
 
@@ -830,6 +861,33 @@ module D4_loops
             write(*, '(a, 4x, a)') '[Error][load_loop_info]', trim(msg)
             return
         endif
+
+        ! Check each nonzero equivalence index points directly to a retained representative
+        do i = 1, nloops
+            do g = 1, 8
+                if (equivalent(g, i) /= 0) then
+                    if (equivalent(equivalent(g, i), i) /= 0) then
+                        write(*, '(a, 4x, a)') "[Error][load_loop_info]", &
+                        "Nonzero equivalent index does not point directly to retained representative"
+                        error stop
+                    endif
+                endif
+            enddo
+        enddo
+
+        ! Deallocate all loop member arrays
+        if (allocated(loops%vertex_coordinates)) deallocate(loops%vertex_coordinates)
+        if (allocated(loops%equivalent_index)) deallocate(loops%equivalent_index)
+        if (allocated(loops%distinct_loop_index)) deallocate(loops%distinct_loop_index)
+        if (allocated(loops%distinct_loops)) deallocate(loops%distinct_loops)
+
+        ! Reallocate all loop member arrays
+        allocate(&
+            loops%vertex_coordinates(2, nvertices, nloops), &
+            loops%equivalent_index(8, nloops), &
+            loops%distinct_loop_index(nloops), &
+            loops%distinct_loops(nloops) &
+        )
 
         ! Assign read data to loops
         loops%number_of_vertices = nvertices
@@ -846,9 +904,40 @@ module D4_loops
         loops%distinct_loops = .true.
 
         ! Set compressed storage flag
+        loops%compressed_storage = .false.
+
+        ! Check all loops are distinct
+        call loops%path_interloop_degeneracy()
+        if (any(.not.loops%distinct_loops)) then
+            write(*, '(a, 4x, a)') "[Error][load_loop_info]", &
+            "Not all loaded loops are distinct"
+            error stop
+        endif
+
+        ! Check equivalent indices align with expectations
+        call loops%path_intraloop_degeneracy()
+        if (any(loops%equivalent_index /= equivalent)) then
+            write(*, '(a, 4x, a)') "[Error][load_loop_info]", &
+            "Loaded equivalent indices do not agree with loaded loops"
+            error stop
+        endif
+
+        ! Set compressed storage flag
         loops%compressed_storage = .true.
+
         return
     end subroutine load_loop_info
+
+    ! Print saving file error message and close file
+    subroutine print_save_error(file_unit, error_message, iostat)
+        implicit none
+        integer(int32), intent(in) :: file_unit
+        character(len=*), intent(in) :: error_message
+        integer(int32), intent(out) :: iostat
+
+        write(*, '(a, 4x, a)') '[Error][save_loop_info]', trim(error_message)
+        close(file_unit, iostat=iostat)
+    end subroutine
 
     ! Save loop degeneracy info to file
     ! Only save info about distinct loops, discarding info about non-distinct loops
@@ -927,18 +1016,42 @@ module D4_loops
         endif
 
         ! Write parameters to file
-        write(10) LS
-        write(10) loops%number_of_vertices
-        write(10) loops%number_of_distinct_loops
+        write(10, iostat=ierr, iomsg=msg) LS
+        if (ierr /= 0) then
+            call print_save_error(10, msg, ierr)
+            return
+        endif
+        write(10, iostat=ierr, iomsg=msg) loops%number_of_vertices
+        if (ierr /= 0) then
+            call print_save_error(10, msg, ierr)
+            return
+        endif
+        write(10, iostat=ierr, iomsg=msg) loops%number_of_distinct_loops
+        if (ierr /= 0) then
+            call print_save_error(10, msg, ierr)
+            return
+        endif
 
         ! Write vertex cooridnates of distinct loops to file
-        write(10) distinct_vertex_coordinates
+        write(10, iostat=ierr, iomsg=msg) distinct_vertex_coordinates
+        if (ierr /= 0) then
+            call print_save_error(10, msg, ierr)
+            return
+        endif
 
         ! Write equivalent_index array (already only contains info about distinct loops)
-        write(10) loops%equivalent_index
+        write(10, iostat=ierr, iomsg=msg) loops%equivalent_index
+        if (ierr /= 0) then
+            call print_save_error(10, msg, ierr)
+            return
+        endif
 
         ! Close file
-        close(10)
+        close(10, iostat=ierr, iomsg=msg)
+        if (ierr /= 0) then
+            write(*, '(a, 4x, a)') "[Error][save_loop_info]", trim(msg)
+            return
+        endif
     end subroutine
 
     ! ierr = 0 -> loops successfully loaded from file
@@ -979,6 +1092,9 @@ module D4_loops
                 endif
             endif
 
+            ! Declare storage as being uncompressed
+            loops%compressed_storage = .false.
+
             ! Check vertex_coords gives valid coordinates in 2 dimensions
             if (size(vertex_coords, dim=1) /= 2) then
                 write(*, '(a, 4x, a)') "[Error][init_loop]", &
@@ -1010,9 +1126,6 @@ module D4_loops
 
             ! Save info code as 1 if supplied
             if (present(ierr)) ierr = 1
-
-            ! Declare storage as being uncompressed
-            loops%compressed_storage = .false.
         else
             ! Attempt to load info from file
             if (present(load_info)) then
@@ -1186,20 +1299,15 @@ module D4_loops
     ! ------------------------------------------------------------------------------------------------------- !
 
     ! Classify the eight transformed vertex paths up to a single periodic translation
-    ! and a cyclic change of starting vertex. By default, paths traversed in reverse
-    ! are also treated as equivalent; pass allow_reversal=.false. to retain orientation.
-    ! Reversal is a geometric equivalence: equality of complex loop values additionally
-    ! depends on the propagator and observable. No propagator or setup_loops is needed.
-    ! A translating match gives equal zero-momentum sums; nonzero momentum may add a phase.
+    ! and a cyclic change of starting vertex. Require reversed traversal only
+    ! when the two transformations have different parity.
     ! equivalent_index(g) is zero for a new class, otherwise the first earlier matching g.
-    subroutine path_intraloop_degeneracy(loops, allow_reversal)
+    subroutine path_intraloop_degeneracy(loops)
         implicit none
         class(loop_length), intent(inout) :: loops
-        logical, intent(in), optional :: allow_reversal
 
         integer(int32) :: n, g, previous, loop_index
         integer(int32) :: transformed_coordinates(2, loops%number_of_vertices, 8)
-        logical :: allow_reversal_
 
         ! This function must only be called if storage if identical loops are included in storage
         if (loops%compressed_storage) then
@@ -1221,10 +1329,6 @@ module D4_loops
             'path_intraloop_degeneracy: lattice size must be positive'
             error stop
         endif
-
-        ! Set path-reversal default setting
-        allow_reversal_ = .true.
-        if (present(allow_reversal)) allow_reversal_ = allow_reversal
 
         ! Allocate equivalent index array based on how many distinct loop sets we have
         call reset_loop_classification(loops)
@@ -1260,7 +1364,7 @@ module D4_loops
                     if (translated_paths_match(&
                             transformed_coordinates(:, :, g), &
                             transformed_coordinates(:, :, previous), &
-                            allow_reversal_&
+                            (g > 4) .neqv. (previous > 4)&
                         )) then
                         loops%equivalent_index(g, n) = previous
                         exit
@@ -1271,31 +1375,29 @@ module D4_loops
     end subroutine path_intraloop_degeneracy
 
     ! Compare already-wrapped paths under one translation and a cyclic change
-    ! of starting vertex, optionally allowing the opposite traversal direction.
-    logical function translated_paths_match(path_a, path_b, allow_reversal) result(matches)
+    ! of starting vertex, in the specified traversal direction.
+    logical function translated_paths_match(path_a, path_b, reverse_traversal) result(matches)
         implicit none
         integer(int32), intent(in) :: path_a(:,:), path_b(:,:)
-        logical, intent(in) :: allow_reversal
-        integer(int32) :: n, start, direction, first_direction, i, j
+        logical, intent(in) :: reverse_traversal
+        integer(int32) :: n, start, direction, i, j
 
         matches = .false.
         n = size(path_a, 2)
         if (n /= size(path_b, 2)) return
-        first_direction = 1
-        if (allow_reversal) first_direction = -1
-        do direction = first_direction, 1, 2
-            do start = 1, n
-                matches = .true.
-                do i = 1, n
-                    j = 1 + modulo(start-1 + direction*(i-1), n)
-                    if (any(modulo(path_a(:,i) - path_a(:,1), LS) /= &
-                            modulo(path_b(:,j) - path_b(:,start), LS))) then
-                        matches = .false.
-                        exit
-                    endif
-                enddo
-                if (matches) return
+        direction = 1
+        if (reverse_traversal) direction = -1
+        do start = 1, n
+            matches = .true.
+            do i = 1, n
+                j = 1 + modulo(start-1 + direction*(i-1), n)
+                if (any(modulo(path_a(:,i) - path_a(:,1), LS) /= &
+                        modulo(path_b(:,j) - path_b(:,start), LS))) then
+                    matches = .false.
+                    exit
+                endif
             enddo
+            if (matches) return
         enddo
     end function translated_paths_match
 
@@ -1305,18 +1407,15 @@ module D4_loops
     !
     ! An already-false distinct_loops entry stays false and is not used as a
     ! reference. A later match is marked false against an earlier distinct loop.
-    ! A match allows a D4 transformation, one periodic translation and cyclic
-    ! starting-point changes. Reversal is allowed by default; set allow_reversal
-    ! false for oriented paths. Reversal is geometric and need not imply equality
-    ! of complex loop values for an arbitrary propagator. Translation describes
-    ! equivalence of zero-momentum sums; at nonzero momentum it can add a phase.
-    subroutine path_interloop_degeneracy(loops, allow_reversal)
+    ! Match after one periodic translation and a cyclic change of starting
+    ! vertex. Rotations preserve traversal and reflections reverse it.
+    ! A translating match can add a phase at nonzero momentum.
+    subroutine path_interloop_degeneracy(loops)
         implicit none
         class(loop_length), intent(inout) :: loops
-        logical, intent(in), optional :: allow_reversal
         integer(int32) :: j, i, g
         integer(int32) :: transformed_coordinates(2, loops%number_of_vertices, 8)
-        logical :: allow_reversal_, changed
+        logical :: changed
 
         ! This function must only be called if storage if identical loops are included in storage
         if (loops%compressed_storage) then
@@ -1339,9 +1438,6 @@ module D4_loops
             error stop
         endif
 
-        ! Set default path-reversal setting
-        allow_reversal_ = .true.
-        if (present(allow_reversal)) allow_reversal_ = allow_reversal
         changed = .false.
 
         ! Check all loops with all previous loops
@@ -1369,7 +1465,7 @@ module D4_loops
                     if (translated_paths_match(&
                             transformed_coordinates(:,:,g), &
                             modulo(loops%vertex_coordinates(:,:,i), LS), &
-                            allow_reversal_)&
+                            g > 4)&
                         ) then
                         loops%distinct_loops(j) = .false.
                         changed = .true.
@@ -1471,11 +1567,10 @@ module D4_loops
 
     ! Filter small zero-momentum loops and find geometric degeneracies.
     ! Each call starts from the selection supplied to init.
-    subroutine get_degeneracies(loops, propagator_matrix, allow_reversal)
+    subroutine get_degeneracies(loops, propagator_matrix)
         implicit none
         class(loop_length), intent(inout) :: loops
         complex(real32), intent(in) :: propagator_matrix(NCOL, NCOL, SLICE_VOLUME, SLICE_VOLUME)
-        logical, intent(in), optional :: allow_reversal
 
         complex(real64) :: phi(LS, LS, 8)
         integer(int32) :: i
@@ -1501,6 +1596,7 @@ module D4_loops
         call reset_loop_classification(loops)
 
         ! Ignore any loops where any of the set of transformations are zero
+        ! This is determined only on the untwisted configuration. If this is small, the operator will not be a good operator to use, and since all twisted configurations are sampled with equal weight from the parition function, if an operator is small on this configuration it will be small on all other twisted configurations. The resulting correlation matix should nevertheless be checked for near-zero entries in the analysis code.
         do i = 1, loops%number_of_loops
             if (.not. loops%distinct_loops(i)) cycle
             ! Calculate loop
@@ -1516,9 +1612,9 @@ module D4_loops
         call reset_loop_classification(loops)
 
         ! Ignore any loops where the whole set is degenerate with another
-        call loops%path_interloop_degeneracy(allow_reversal)
+        call loops%path_interloop_degeneracy()
 
         ! Get degeneracies of symmetry transformations of distinct loops
-        call loops%path_intraloop_degeneracy(allow_reversal)
+        call loops%path_intraloop_degeneracy()
     end subroutine
 end module D4_loops

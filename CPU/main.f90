@@ -9,7 +9,7 @@ program main_mpi
         renormalise_links_Gram_Schmidt, &
         average_plaquette
     use staggered_fermion_matrix, only: setup_matrix, get_twisted_propagators
-    use D4_loops, only: loop_length, initialise_all_loops, all_loops, setup_loops
+    use D4_loops, only: loop_length, load_all_loops, all_loops, setup_loops
     use D4_states, only: glueball_state_1d_irrep, glueball_state_2d_irrep
 
     implicit none
@@ -105,12 +105,14 @@ program main_mpi
     call glueball_2d_irrep(2)%init(-1) ! J=1, P=-1
 
     ! Check output files are avilable for all states
-    do state = 1, 4
-        call glueball_1d_irrep(state)%check_output_files()
-    enddo
-    do state = 1, 2
-        call glueball_2d_irrep(state)%check_output_files()
-    enddo
+    if (my_rank == 0) then
+        do state = 1, 4
+            call glueball_1d_irrep(state)%check_output_files()
+        enddo
+        do state = 1, 2
+            call glueball_2d_irrep(state)%check_output_files()
+        enddo
+    endif
 
     ! Output calculation info
     call output_calc_info()
@@ -225,6 +227,14 @@ program main_mpi
             ! Recieve gauge field from master rank
             call recv_gauge_field(gauge_field_my_slices)
 
+            ! Prepare to measure operators on time slices assigned to this rank
+            do state = 1, 4
+                call glueball_1d_irrep(state)%reset_operators()
+            enddo
+            do state = 1, 2
+                call glueball_2d_irrep(state)%reset_operators()
+            enddo
+
             ! Measure over time slices assigned to this rank
             do t = my_t_start, my_t_stop
                 ! Calculate all twisted propagators on this time slice
@@ -234,55 +244,42 @@ program main_mpi
                     TOL_CG&
                 )
 
-                ! Prepare to measure operators on this time slice
-                do state = 1, 4
-                    call glueball_1d_irrep(state)%reset_operators(t)
-                enddo
-                do state = 1, 2
-                    call glueball_2d_irrep(state)%reset_operators(t)
-                enddo
-
                 ! Measure glueball loops and calculate operators individually for each loop and its symmetry transformations
                 distinct_loop_index = 0
                 do loop_type = 1, size(all_loops)
                     ! Measure loop sets and operators for all distinct loops in this loop type
                     do loop_index = 1, all_loops(loop_type)%get_number_of_loops()
-                        ! Check that this loop is distinct
-                        if (all_loops(loop_type)%is_distinct(loop_index)) then
-                            ! Advance overall distinct loop index
-                            distinct_loop_index = distinct_loop_index + 1
-                            
-                            ! Check distinct_loop_index is valid
-                            if (distinct_loop_index > total_number_of_distinct_loops) then
-                                write(*, '(a, 4x, a)') "[Error]", &
-                                "distinct_loop_index is greater than total number of distinct loops"
-                                call mpi_abort(mpi_comm_world, 1, mpierr)
-                            endif
-
-                            ! Measure loop
-                            loop = all_loops(loop_type)%loop_twisted_propagator(loop_index, propagator_matrices)
-
-                            ! Measure glueball loops
-                            glueball_loops = all_loops(loop_type)%get_glueball_loops(loop_index, loop)
-
-                            ! Measure operators for all states
-                            do state = 1, 4
-                                call glueball_1d_irrep(state)%get_operator(&
-                                    glueball_loops, &
-                                    distinct_loop_index, &
-                                    t &
-                                )
-                            enddo
-                            do state = 1, 2
-                                call glueball_2d_irrep(state)%get_operator(&
-                                    glueball_loops, &
-                                    distinct_loop_index, &
-                                    t &
-                                )
-                            enddo
-                        else
-                            cycle
+                        ! Advance overall distinct loop index
+                        distinct_loop_index = distinct_loop_index + 1
+                        
+                        ! Check distinct_loop_index is valid
+                        if (distinct_loop_index > total_number_of_distinct_loops) then
+                            write(*, '(a, 4x, a)') "[Error]", &
+                            "distinct_loop_index is greater than total number of distinct loops"
+                            call mpi_abort(mpi_comm_world, 1, mpierr)
                         endif
+
+                        ! Measure loop
+                        loop = all_loops(loop_type)%loop_twisted_propagator(loop_index, propagator_matrices)
+
+                        ! Measure glueball loops
+                        glueball_loops = all_loops(loop_type)%get_glueball_loops(loop_index, loop)
+
+                        ! Measure operators for all states
+                        do state = 1, 4
+                            call glueball_1d_irrep(state)%get_operator(&
+                                glueball_loops, &
+                                distinct_loop_index, &
+                                t &
+                            )
+                        enddo
+                        do state = 1, 2
+                            call glueball_2d_irrep(state)%get_operator(&
+                                glueball_loops, &
+                                distinct_loop_index, &
+                                t &
+                            )
+                        enddo
                     enddo
                 enddo
 
@@ -292,22 +289,22 @@ program main_mpi
                     "Not all distinct loops have been calculated"
                     error stop
                 endif
+            enddo
 
-                ! Send all operators to master rank
-                do state = 1, 4
-                    call glueball_1d_irrep(state)%send_operators(t)
-                enddo
-                do state = 1, 2
-                    call glueball_2d_irrep(state)%send_operators(t)
-                enddo
+            ! Send all operators to master rank
+            do state = 1, 4
+                call glueball_1d_irrep(state)%send_operators(my_LT)
+            enddo
+            do state = 1, 2
+                call glueball_2d_irrep(state)%send_operators(my_LT)
             enddo
 
             ! Wait for sending of all operators to master rank to complete
             do state = 1, 4
-                call glueball_1d_irrep(state)%wait_send_operators(my_LT)
+                call glueball_1d_irrep(state)%wait_send_operators()
             enddo
             do state = 1, 2
-                call glueball_2d_irrep(state)%wait_send_operators(my_LT)
+                call glueball_2d_irrep(state)%wait_send_operators()
             enddo
         endif
 

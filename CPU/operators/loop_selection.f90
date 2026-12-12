@@ -3,7 +3,7 @@ program loop_selection
     use lattice, only: setup_lattice
     use monte_carlo, only: load_gauge_field
     use staggered_fermion_matrix, only: setup_matrix, invert_matrix_vanilla
-    use D4_loops, only: setup_loops, loop_length, all_loops
+    use D4_loops, only: setup_loops, loop_length, all_loops, create_all_loops, load_all_loops
 
     implicit none
 

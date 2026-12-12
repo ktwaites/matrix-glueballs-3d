@@ -43,11 +43,12 @@ module matrix_glueball_3d_parameters
     contains
 
     ! Read all parameters from file and set dependant parameters
-    subroutine initialise_parameters(parameter_filename)
+    subroutine initialise_parameters(parameter_filename, my_rank)
         implicit none
         character(len=*), intent(in) :: parameter_filename
+        integer(int32), intent(in), optional :: my_rank
 
-        integer(int32) :: stat
+        integer(int32) :: stat, my_rank_
 
         ! Define variables to read in from parameter file
         namelist /params/ FILEPATH, FILENAME, LOOP_DATA, OUTPUT, NCOL, LS, LT, BETA, CONFIG_STEP, &
@@ -58,11 +59,20 @@ module matrix_glueball_3d_parameters
         read(10, params)
         close(10)
 
-        ! Verify output directory exists by trying to create a temporary file there
-        open(10, file=trim(OUTPUT) // "dir_test.tmp", iostat=stat, status='replace')
-        if (stat == 0) close(10, status='delete')
+        ! Verify output directory exists by trying to create a temporary file there (only on master rank)
+        my_rank_ = 0
+        if (present(my_rank)) my_rank_ = my_rank
+        if (my_rank_ == 0) then
+            open(10, file=trim(OUTPUT) // "dir_test.tmp", iostat=stat, status='replace')
+            if (stat == 0) close(10, status='delete')
+        endif
 
         ! Validate parameters
+        if (NCOL < 2) then
+            write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
+            "This is an SU(NCOL) simulation. Ensure NCOL >= 2."
+            error stop
+        endif
         if (LS <= 0) then
             write(*, '(a, 4x, a)') "[Error][initialise_parameters]", &
             "LS must be positive"
