@@ -8,9 +8,19 @@ program main_mpi
         compound_sweep, &
         renormalise_links_Gram_Schmidt, &
         average_plaquette
-    use staggered_fermion_matrix, only: setup_matrix, get_twisted_propagators
-    use D4_loops, only: loop_length, load_all_loops, all_loops, setup_loops
-    use D4_states, only: glueball_state_1d_irrep, glueball_state_2d_irrep
+    use staggered_fermion_matrix, only: &
+        setup_matrix, &
+        get_twisted_propagators
+    use D4_loops, only: &
+        loop_length, &
+        load_all_loops, &
+        all_loops, &
+        setup_loops
+    use D4_states, only: &
+        glueball_state_1d_irrep, &
+        glueball_state_2d_irrep, &
+        torelon_state, &
+        torelon_momentum_state
 
     implicit none
 
@@ -20,25 +30,28 @@ program main_mpi
     logical :: all_measurements_complete
 
     ! Monte Carlo variables
-    complex(real32), allocatable :: gauge_field(:,:,:,:)
+    complex(real32), allocatable :: gauge_field(:, :, :, :)
     complex(real32), allocatable, asynchronous :: gauge_field_my_slices(:, :, :, :, :)
     integer(int32), allocatable :: sweep_sequence(:)
 
     ! Propagator matrices
-    complex(real32), allocatable :: propagator_matrices(:,:,:,:,:,:)
+    complex(real32), allocatable :: propagator_matrices(:, :, :, :, :, :)
 
     ! Measurement variables
     complex(real64) :: avg_plaquette, avg_plaquette_error
     complex(real64), allocatable :: avg_plaquette_bins(:)
     integer(int32) :: bin_index, total_number_of_distinct_loops
-    complex(real64), allocatable :: loop(:, :, :, :, :), glueball_loops(:, :)
+    complex(real64), allocatable :: loop(:, :, :, :, :), glueball_loops(:, :), torelon_loops(:, :), &
+    torelon_momentum_loops(:, :, :)
 
     ! States
     type(glueball_state_1d_irrep), asynchronous :: glueball_1d_irrep(4)
     type(glueball_state_2d_irrep), asynchronous :: glueball_2d_irrep(2)
+    type(torelon_state), asynchronous :: torelon(4)
+    type(torelon_momentum_state), asynchronous :: torelon_momentum(4)
 
     ! Loop variables
-    integer(int32) :: measurement, state, config, t, loop_type, loop_index, distinct_loop_index, rank
+    integer(int32) :: measurement, state, config, t, loop_type, loop_index, distinct_loop_index, rank, q
 
 
     ! ----------------------------------------- Set up calculation ----------------------------------------- !
@@ -76,7 +89,9 @@ program main_mpi
             gauge_field_my_slices(NCOL, NCOL, SLICE_VOLUME, 2, my_t_start : my_t_stop), &
             propagator_matrices(NCOL, NCOL, SLICE_VOLUME, SLICE_VOLUME, 0:NCOL-1, 0:NCOL-1), &
             loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8), &
-            glueball_loops(2, 8) &
+            glueball_loops(2, 8), &
+            torelon_loops(2, 8), &
+            torelon_momentum_loops(2, 8, 2) &
         )
 
         ! Setup matrix inversion
@@ -104,6 +119,16 @@ program main_mpi
     call glueball_2d_irrep(1)%init(1) ! J=1, P=1
     call glueball_2d_irrep(2)%init(-1) ! J=1, P=-1
 
+    ! Initialise torelon states
+    call torelon(1)%init(1, 1) ! P=1, R=1
+    call torelon(2)%init(1, -1) ! P=-1, R=1
+    call torelon(3)%init(-1, 1) ! P=1, R=-1
+    call torelon(4)%init(-1, -1) ! P=-1, R=-1
+    call torelon_momentum(1)%init(1, 1) ! P=1, q=1
+    call torelon_momentum(2)%init(-1, 1) ! P=-1, q=1
+    call torelon_momentum(3)%init(1, 2) ! P=1, q=2
+    call torelon_momentum(4)%init(-1, 2) ! P=-1, q=2
+
     ! Check output files are avilable for all states
     if (my_rank == 0) then
         do state = 1, 4
@@ -111,6 +136,12 @@ program main_mpi
         enddo
         do state = 1, 2
             call glueball_2d_irrep(state)%check_output_files()
+        enddo
+        do state = 1, 4
+            call torelon(state)%check_output_files()
+        enddo
+        do state = 1, 4
+            call torelon_momentum(state)%check_output_files()
         enddo
     endif
 
@@ -165,38 +196,26 @@ program main_mpi
             do state = 1, 2
                 call glueball_2d_irrep(state)%recv_operators()
             enddo
+            do state = 1, 4
+                call torelon(state)%recv_operators()
+            enddo
+            do state = 1, 4
+                call torelon_momentum(state)%recv_operators()
+            enddo
 
             ! Update average plaquette
             avg_plaquette_bins(bin_index) = avg_plaquette_bins(bin_index) + average_plaquette(gauge_field)
 
             ! Update configuration ready for the next measurement until all operators have been recieved
             if (measurement /= NMEASURE) then
-                ! Update configuration for at least 20 trajectories
+                ! Update configuration for at least CONFIG_STEP trajectories
                 do config = 1, CONFIG_STEP
                     call compound_sweep(gauge_field, sweep_sequence)
                     NCONFIG = NCONFIG + 1
                 enddo
 
-                ! Test if all operators have been recieved on each individual state
-                do state = 1, 4
-                    call glueball_1d_irrep(state)%test_recv_operators()
-                enddo
-                do state = 1, 2
-                    call glueball_2d_irrep(state)%test_recv_operators()
-                enddo
-
-                ! Retrieve flags for all states and test if all operators have been recieved for all states
-                all_measurements_complete = all([&
-                    (glueball_1d_irrep(state)%get_all_measurements_complete(), state = 1, 4), &
-                    (glueball_2d_irrep(state)%get_all_measurements_complete(), state = 1, 2) &
-                ])
-
                 ! Continue to update configuration until all lines have been recieved
-                do while (.not.all_measurements_complete)
-                    ! Update gauge field and configuration count
-                    call compound_sweep(gauge_field, sweep_sequence)
-                    NCONFIG = NCONFIG + 1
-
+                do
                     ! Test if all operators have been recieved on each individual state
                     do state = 1, 4
                         call glueball_1d_irrep(state)%test_recv_operators()
@@ -204,12 +223,27 @@ program main_mpi
                     do state = 1, 2
                         call glueball_2d_irrep(state)%test_recv_operators()
                     enddo
+                    do state = 1, 4
+                        call torelon(state)%test_recv_operators()
+                    enddo
+                    do state = 1, 4
+                        call torelon_momentum(state)%test_recv_operators()
+                    enddo
 
                     ! Retrieve flags for all states and test if all operators have been recieved for all states
                     all_measurements_complete = all([&
                         (glueball_1d_irrep(state)%get_all_measurements_complete(), state = 1, 4), &
-                        (glueball_2d_irrep(state)%get_all_measurements_complete(), state = 1, 2) &
+                        (glueball_2d_irrep(state)%get_all_measurements_complete(), state = 1, 2), &
+                        (torelon(state)%get_all_measurements_complete(), state = 1, 4), &
+                        (torelon_momentum(state)%get_all_measurements_complete(), state = 1, 4) &
                     ])
+
+                    ! If all operators have been received for all states, stop updating configuration
+                    if (all_measurements_complete) exit
+
+                    ! Update gauge field and configuration count
+                    call compound_sweep(gauge_field, sweep_sequence)
+                    NCONFIG = NCONFIG + 1
                 enddo
 
                 ! Renormalise links so that they remain in SU(N), ready for the next measurement
@@ -222,6 +256,12 @@ program main_mpi
                 do state = 1, 2
                     call glueball_2d_irrep(state)%wait_recv_operators()
                 enddo
+                do state = 1, 4
+                    call torelon(state)%wait_recv_operators()
+                enddo
+                do state = 1, 4
+                    call torelon_momentum(state)%wait_recv_operators()
+                enddo
             endif
         else
             ! Recieve gauge field from master rank
@@ -233,6 +273,12 @@ program main_mpi
             enddo
             do state = 1, 2
                 call glueball_2d_irrep(state)%reset_operators()
+            enddo
+            do state = 1, 4
+                call torelon(state)%reset_operators()
+            enddo
+            do state = 1, 4
+                call torelon_momentum(state)%reset_operators()
             enddo
 
             ! Measure over time slices assigned to this rank
@@ -265,6 +311,15 @@ program main_mpi
                         ! Measure glueball loops
                         glueball_loops = all_loops(loop_type)%get_glueball_loops(loop_index, loop)
 
+                        ! Measure torelon loops
+                        torelon_loops = all_loops(loop_type)%get_torelon_loops(loop_index, loop)
+
+                        ! Measure torelon loops with nonzero momentum
+                        do q = 1, 2
+                            torelon_momentum_loops(:, :, q) &
+                            = all_loops(loop_type)%get_torelon_momentum_loops(loop_index, loop, q)
+                        enddo
+
                         ! Measure operators for all states
                         do state = 1, 4
                             call glueball_1d_irrep(state)%get_operator(&
@@ -276,6 +331,27 @@ program main_mpi
                         do state = 1, 2
                             call glueball_2d_irrep(state)%get_operator(&
                                 glueball_loops, &
+                                distinct_loop_index, &
+                                t &
+                            )
+                        enddo
+                        do state = 1, 4
+                            call torelon(state)%get_operator(&
+                                torelon_loops, &
+                                distinct_loop_index, &
+                                t &
+                            )
+                        enddo
+                        do state = 1, 2
+                            call torelon_momentum(state)%get_operator(&
+                                torelon_momentum_loops(:, :, 1), &
+                                distinct_loop_index, &
+                                t &
+                            )
+                        enddo
+                        do state = 3, 4
+                            call torelon_momentum(state)%get_operator(&
+                                torelon_momentum_loops(:, :, 2), &
                                 distinct_loop_index, &
                                 t &
                             )
@@ -298,6 +374,12 @@ program main_mpi
             do state = 1, 2
                 call glueball_2d_irrep(state)%send_operators(my_LT)
             enddo
+            do state = 1, 4
+                call torelon(state)%send_operators(my_LT)
+            enddo
+            do state = 1, 4
+                call torelon_momentum(state)%send_operators(my_LT)
+            enddo
 
             ! Wait for sending of all operators to master rank to complete
             do state = 1, 4
@@ -305,6 +387,12 @@ program main_mpi
             enddo
             do state = 1, 2
                 call glueball_2d_irrep(state)%wait_send_operators()
+            enddo
+            do state = 1, 4
+                call torelon(state)%wait_send_operators()
+            enddo
+            do state = 1, 4
+                call torelon_momentum(state)%wait_send_operators()
             enddo
         endif
 
@@ -346,6 +434,14 @@ program main_mpi
                 call glueball_2d_irrep(state)%update_vevs(bin_index)
                 call glueball_2d_irrep(state)%update_corr_matrix(bin_index)
             enddo
+            do state = 1, 4
+                call torelon(state)%update_vevs(bin_index)
+                call torelon(state)%update_corr_matrix(bin_index)
+            enddo
+            do state = 1, 4
+                call torelon_momentum(state)%update_vevs(bin_index)
+                call torelon_momentum(state)%update_corr_matrix(bin_index)
+            enddo
 
             ! Wait for communication of field configuration to finish (for all measurements but the last)
             call mpi_waitall(num_workers, send_request_config, send_status_config, mpierr)
@@ -384,6 +480,12 @@ program main_mpi
         enddo
         do state = 1, 2
             call glueball_2d_irrep(state)%output_results()
+        enddo
+        do state = 1, 4
+            call torelon(state)%output_results()
+        enddo
+        do state = 1, 4
+            call torelon_momentum(state)%output_results()
         enddo
 
         write(*, '(a)') " *"
