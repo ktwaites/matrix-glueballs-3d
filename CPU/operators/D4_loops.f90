@@ -640,15 +640,19 @@ module D4_loops
             if (loops%equivalent_index(g, loop_index) == 0) then
                 ! Calculate winding sum
                 winding_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
-                do concurrent (n_x = 0:NCOL-1, n_y = 0:NCOL-1)
-                    winding_sum = winding_sum + winding_phase_factor(n_x, n_y) * loop(n_x, n_y, :, :, g)
+                do n_y = 0, NCOL-1
+                    do n_x = 0, NCOL-1
+                        winding_sum = winding_sum + winding_phase_factor(n_x, n_y) * loop(n_x, n_y, :, :, g)
+                    enddo
                 enddo
 
                 ! Calculate lattice sum
                 lattice_sum = 0.0_real64
-                do concurrent (x = 1:LS, y=1:LS)
-                    lattice_sum(1) = lattice_sum(1) + winding_sum(x, y)%re
-                    lattice_sum(2) = lattice_sum(2) + winding_sum(x, y)%im
+                do y = 1, LS
+                    do x = 1, LS
+                        lattice_sum(1) = lattice_sum(1) + winding_sum(x, y)%re
+                        lattice_sum(2) = lattice_sum(2) + winding_sum(x, y)%im
+                    enddo
                 enddo
 
                 ! Output result
@@ -686,17 +690,21 @@ module D4_loops
             if (loops%equivalent_index(g, loop_index) == 0) then
                 ! Calculate winding sum
                 winding_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
-                do concurrent (n_x = 0:NCOL-1, n_y = 0:NCOL-1)
-                    winding_sum = winding_sum + winding_phase_factor(n_x, n_y) * loop(n_x, n_y, :, :, g)
+                do n_y = 0, NCOL-1
+                    do n_x = 0, NCOL-1
+                        winding_sum = winding_sum + winding_phase_factor(n_x, n_y) * loop(n_x, n_y, :, :, g)
+                    enddo
                 enddo
 
                 ! Calculate lattice sum
                 lattice_sum = cmplx(0.0_real64, 0.0_real64, kind=real64)
-                do concurrent (x = 1:LS, y=1:LS)
-                    lattice_sum(1) = lattice_sum(1) &
-                    + momentum_phase(x, y, momentum) * real(winding_sum(x, y)%re, kind=real64)
-                    lattice_sum(2) = lattice_sum(2) &
-                    + momentum_phase(x, y, momentum) * real(winding_sum(x, y)%im, kind=real64)
+                do y = 1, LS
+                    do x = 1, LS
+                        lattice_sum(1) = lattice_sum(1) &
+                        + momentum_phase(x, y, momentum) * real(winding_sum(x, y)%re, kind=real64)
+                        lattice_sum(2) = lattice_sum(2) &
+                        + momentum_phase(x, y, momentum) * real(winding_sum(x, y)%im, kind=real64)
+                    enddo
                 enddo
 
                 ! Output result
