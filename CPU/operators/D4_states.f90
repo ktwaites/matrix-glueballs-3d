@@ -1171,7 +1171,7 @@ module D4_states
         PT = torelon%parity_transverse
         PLPT = PL * PT
         torelon%symmetry_coefficients(:, 1) = [1, 0, PLPT, 0, PL, 0, PT, 0]
-        torelon%symmetry_coefficients(:, 2) = [0, 1, 0, PLPT, 0, PT, 0, PL]
+        torelon%symmetry_coefficients(:, 2) = [0, 1, 0, PLPT, 0, PL, 0, PT]
     end subroutine
 
     ! Initialise torelon state
@@ -1261,8 +1261,8 @@ module D4_states
         endif
 
         ! Assign symmetry coefficients for both torelon operators that can be constructed from a single loop and its symmetry transformations
-        torelon%symmetry_coefficients(:, 1) = [1, 0, torelon%parity, 0, 1, 0, torelon%parity, 0]
-        torelon%symmetry_coefficients(:, 2) = [0, 1, 0, torelon%parity, 0, torelon%parity, 0, 1]
+        torelon%symmetry_coefficients(:, 1) = [1, 0, 0, 0, 0, 0, torelon%parity, 0]
+        torelon%symmetry_coefficients(:, 2) = [0, 1, 0, 0, 0, 0, 0, torelon%parity]
     end subroutine
 
     ! Initialise glueball state

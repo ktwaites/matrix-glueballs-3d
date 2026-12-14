@@ -532,6 +532,7 @@ module D4_loops
 
                         ! Compute propagators on all twisted configurations
                         ! If the loop is a parity inversion, then compute CP\phi by taking the complex conjugate of the trace around the loop
+                        ! This is also compatible with torelon winding: with this conjugation, all symmetry transformations of the loop 'face' the same way as the identity transformation, so can all be given the same winding factor
                         select case (g)
                         case (1, 2, 3, 4)
                             ! In this case there is no parity flip, so preserve the original orientation
