@@ -45,8 +45,11 @@ module D4_states
             ! Allocate variables used in calculation
             procedure :: allocate_measurement_arrays
 
-            ! Reset measurement variables ready for next measurement
+            ! Reset operators to zero ready for measurement on next gauge field
             procedure :: reset_operators
+
+            ! Reset operator_index to zero ready for measurement on next time slice
+            procedure :: reset_operator_index
 
             ! Send operators from worker to master rank
             procedure :: send_operators
@@ -311,23 +314,29 @@ module D4_states
         endif
     end subroutine
 
-    ! Reset measurement variables operator_index and operators, ready for the next measurement to take place
+    ! Reset operators to zero, ready for measurements on next gauge field to take place
     subroutine reset_operators(state)
+        implicit none
+        class(D4_state), intent(inout) :: state
+
+        ! Reset operators to zero
+        state%operators = cmplx(0.0_real64, 0.0_real64, kind=real64)
+    end subroutine
+
+    ! Reset operator_index, ready for measurment on next time slice to take place
+    subroutine reset_operator_index(state)
         implicit none
         class(D4_state), intent(inout) :: state
 
         ! Check operator_index has not gone out of bounds on the previous measurement
         if (state%operator_index > state%number_of_operators) then
-            write(*, '(a, 4x, a)') "[Error][reset_operators]", &
+            write(*, '(a, 4x, a)') "[Error][reset_operator_index]", &
             "operator_index out of bounds, making previous measurment void"
             call mpi_abort(mpi_comm_world, 1, mpierr)
         endif
 
         ! Reset operator_index
         state%operator_index = 0
-
-        ! Reset operators to zero
-        state%operators = cmplx(0.0_real64, 0.0_real64, kind=real64)
     end subroutine
 
     ! Send operators from worker rank to master rank

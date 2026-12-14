@@ -901,11 +901,8 @@ module D4_loops
         loops%number_of_vertices = nvertices
         loops%number_of_loops = nloops
         loops%number_of_distinct_loops = nloops
-        call move_alloc(coordinates, loops%vertex_coordinates)
-        call move_alloc(equivalent, loops%equivalent_index)
-
-        ! Allocate distinct_loops and distinct_loop_index arrays
-        allocate(loops%distinct_loop_index(nloops), loops%distinct_loops(nloops))
+        loops%vertex_coordinates = coordinates
+        loops%equivalent_index = equivalent
 
         ! Populate distinct loop arrays so that every loop is distinct
         loops%distinct_loop_index = [(i, i = 1, nloops)]

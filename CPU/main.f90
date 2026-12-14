@@ -60,7 +60,8 @@ program main_mpi
     call mpi_init(mpierr)
 
     ! Load all parameters from input file
-    call initialise_parameters("parameter_file.txt")
+    call mpi_comm_rank(mpi_comm_world, my_rank, mpierr)
+    call initialise_parameters("parameter_file.txt", my_rank)
 
     ! Initialise mpi procedures
     call initialise_mpi()
@@ -283,6 +284,20 @@ program main_mpi
 
             ! Measure over time slices assigned to this rank
             do t = my_t_start, my_t_stop
+                ! Reset operator_index for every state, ready for measurement on this time slice
+                do state = 1, 4
+                    call glueball_1d_irrep(state)%reset_operator_index()
+                enddo
+                do state = 1, 2
+                    call glueball_2d_irrep(state)%reset_operator_index()
+                enddo
+                do state = 1, 4
+                    call torelon(state)%reset_operator_index()
+                enddo
+                do state = 1, 4
+                    call torelon_momentum(state)%reset_operator_index()
+                enddo
+
                 ! Calculate all twisted propagators on this time slice
                 propagator_matrices = get_twisted_propagators(&
                     gauge_field_my_slices(:,:,:,:,t), &

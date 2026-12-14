@@ -49,6 +49,7 @@ module matrix_glueball_3d_parameters
         integer(int32), intent(in), optional :: my_rank
 
         integer(int32) :: stat, my_rank_
+        character(len=255) :: msg
 
         ! Define variables to read in from parameter file
         namelist /params/ FILEPATH, FILENAME, LOOP_DATA, OUTPUT, NCOL, LS, LT, BETA, CONFIG_STEP, &
@@ -63,8 +64,13 @@ module matrix_glueball_3d_parameters
         my_rank_ = 0
         if (present(my_rank)) my_rank_ = my_rank
         if (my_rank_ == 0) then
-            open(10, file=trim(OUTPUT) // "dir_test.tmp", iostat=stat, status='replace')
-            if (stat == 0) close(10, status='delete')
+            open(10, file=trim(OUTPUT) // "directory_test.tmp", iostat=stat, iomsg=msg, status='replace')
+            if (stat == 0) then
+                close(10, status='delete')
+            else
+                write(*, '(a, 4x, a)') "[Error][initialise_parameters]", msg
+                error stop
+            endif
         endif
 
         ! Validate parameters
