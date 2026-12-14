@@ -10,6 +10,9 @@ module staggered_fermion_matrix
     integer(int32), allocatable :: odd(:), even(:), inverse_sites(:), &
     neighbours(:,:), next_neighbours(:,:), sub_neighbours(:,:,:)
 
+    ! Array containing centre elements, used for twisting configurations
+    complex(real32), allocatable :: centre_element(:)
+
     contains
 
     ! ----------------------------------------- Neighbour functions ----------------------------------------- !
@@ -120,6 +123,32 @@ module staggered_fermion_matrix
                     sub_neighbours(comp,i,sublattice) = inverse_sites(next_neighbours(comp, site))
                 enddo
             enddo
+        enddo
+
+        !! Find centre elements used for twisting configurations by w=(1,0)
+        ! Allocate array containing elements of the centre
+        allocate(centre_element(0:NCOL-1))
+
+        ! Iterate through twists
+        do n = 0, NCOL-1
+            ! Compute centre_element = exp(-2 PI i n / NCOL)
+            ! If n = 0, centre_element = 1
+            ! If n = NCOL/2, centre_element = -1
+            ! If n = NCOL/4, centre_element = -i
+            ! If n = 3NCOL/4, centre_element = i
+            if (n == 0) then
+                centre_element(n) = cmplx(1.0_real32, 0.0_real32, kind=real32)
+            elseif (2*n == NCOL) then
+                centre_element(n) = cmplx(-1.0_real32, 0.0_real32, kind=real32)
+            elseif (4*n == NCOL) then
+                centre_element(n) = cmplx(0.0_real32, -1.0_real32, kind=real32)
+            elseif (4*n == 3*NCOL) then
+                centre_element(n) = cmplx(0.0_real32, 1.0_real32, kind=real32)
+            else
+                centre_element(n) = exp_phase(&
+                    2.0_real32 * real(PI, kind=real32) * real(n, kind=real32) / real(NCOL, kind=real32) &
+                )
+            endif
         enddo
     end subroutine
 
@@ -590,7 +619,7 @@ module staggered_fermion_matrix
         real(real32), intent(in) :: mass, epsilon
         complex(real32) :: propagators(NCOL, NCOL, SLICE_VOLUME, SLICE_VOLUME, 0:NCOL-1, 0:NCOL-1)
 
-        complex(real32) :: twisted_gauge_field(NCOL, NCOL, SLICE_VOLUME, 2), centre_element(2)
+        complex(real32) :: twisted_gauge_field(NCOL, NCOL, SLICE_VOLUME, 2)
         integer(int32) :: n_x, n_y, site, i
 
         ! Twist configuration in all dimensions by all elements of the centre and calculate propagators on each twisted configuration
@@ -599,23 +628,19 @@ module staggered_fermion_matrix
                 ! Reset twisted gauge field to original configuration
                 twisted_gauge_field = gauge_field_slice
 
-                ! Calculate elements of the centre
-                centre_element(1) = exp_phase(2.0_real32 * real(PI, kind=real32) * real(n_x, kind=real32) &
-                / real(NCOL, kind=real32))
-                centre_element(2) = exp_phase(2.0_real32 * real(PI, kind=real32) * real(n_y, kind=real32) &
-                / real(NCOL, kind=real32))
-
                 ! Apply centre transformation to twisted_gauge_field along fixed x = a/2
                 site = 1
                 do i = 1, LS
-                    twisted_gauge_field(:, :, site, 1) = centre_element(1) * twisted_gauge_field(:, :, site, 1)
+                    twisted_gauge_field(:, :, site, 1) &
+                    = centre_element(n_x) * twisted_gauge_field(:, :, site, 1)
                     site = site + LS
                 enddo
                 
                 ! Apply centre transformation to twisted_gauge_field along fixed y = a/2
                 site = 1
                 do i = 1, LS
-                    twisted_gauge_field(:, :, site, 2) = centre_element(2) * twisted_gauge_field(:, :, site, 2)
+                    twisted_gauge_field(:, :, site, 2) &
+                    = centre_element(n_y) * twisted_gauge_field(:, :, site, 2)
                     site = site + 1
                 enddo
 
