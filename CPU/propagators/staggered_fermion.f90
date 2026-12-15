@@ -134,16 +134,16 @@ module staggered_fermion_matrix
             ! Compute centre_element = exp(-2 PI i n / NCOL)
             ! If n = 0, centre_element = 1
             ! If n = NCOL/2, centre_element = -1
-            ! If n = NCOL/4, centre_element = -i
-            ! If n = 3NCOL/4, centre_element = i
+            ! If n = NCOL/4, centre_element = i
+            ! If n = 3NCOL/4, centre_element = -i
             if (n == 0) then
                 centre_element(n) = cmplx(1.0_real32, 0.0_real32, kind=real32)
             elseif (2*n == NCOL) then
                 centre_element(n) = cmplx(-1.0_real32, 0.0_real32, kind=real32)
             elseif (4*n == NCOL) then
-                centre_element(n) = cmplx(0.0_real32, -1.0_real32, kind=real32)
-            elseif (4*n == 3*NCOL) then
                 centre_element(n) = cmplx(0.0_real32, 1.0_real32, kind=real32)
+            elseif (4*n == 3*NCOL) then
+                centre_element(n) = cmplx(0.0_real32, -1.0_real32, kind=real32)
             else
                 centre_element(n) = exp_phase(&
                     2.0_real32 * real(PI, kind=real32) * real(n, kind=real32) / real(NCOL, kind=real32) &
