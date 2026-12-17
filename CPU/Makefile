@@ -22,12 +22,17 @@ OPERATOR_MODULES = $(OPERATORS_BUILD)/D4_loops.o \
 	$(OPERATORS_BUILD)/D4_states.o
 MODULE_OBJECTS = $(PARAMETERS) $(ELEMENTARY) $(LINALG) $(RANLUX) \
 	$(LATTICE) $(MONTE_CARLO) $(STAGGERED) $(MPI_PROCEDURES) $(OPERATOR_MODULES)
+SCALAR_MODULE_OBJECTS = $(PARAMETERS) $(ELEMENTARY) $(LINALG) $(RANLUX) \
+	$(LATTICE) $(MONTE_CARLO) $(STAGGERED) $(OPERATORS_BUILD)/D4_loops.o
 
-.PHONY: all modules main analysis clean
+.PHONY: all modules loop_selection main analysis clean
 
-all: main analysis
+all: loop_selection main analysis
 
 modules: $(MODULE_OBJECTS)
+
+loop_selection: $(OPERATORS_BUILD)/loop_selection.o $(SCALAR_MODULE_OBJECTS)
+	$(FC) $(FFLAGS) -o $@ $^ $(LDLIBS)
 
 main: $(MAIN_BUILD)/main.o $(MODULE_OBJECTS)
 	$(MPIC) $(FFLAGS) -o $@ $^ $(LDLIBS)
@@ -70,6 +75,9 @@ $(OPERATORS_BUILD)/annulus_class.o: operators/annulus_class.f90 $(PARAMETERS) $(
 
 $(OPERATORS_BUILD)/D4_states.o: operators/D4_states.f90 $(MPI_PROCEDURES) $(PARAMETERS) $(ELEMENTARY) $(OPERATORS_BUILD)/D4_loops.o | $(OPERATORS_BUILD)
 	$(MPIC) $(FFLAGS) -J$(OPERATORS_BUILD) -I$(OPERATORS_BUILD) -I$(MPI_BUILD) -I$(MC_BUILD) -c $< -o $@
+
+$(OPERATORS_BUILD)/loop_selection.o: operators/loop_selection.f90 $(MODULE_OBJECTS) | $(MAIN_BUILD)
+	$(FC) $(FFLAGS) -J$(MAIN_BUILD) -I$(MAIN_BUILD) -I$(MC_BUILD) -I$(PROP_BUILD) -I$(OPERATORS_BUILD) -c $< -o $@
 
 $(MAIN_BUILD)/main.o: main.f90 $(MODULE_OBJECTS) | $(MAIN_BUILD)
 	$(MPIC) $(FFLAGS) -J$(MAIN_BUILD) -I$(MAIN_BUILD) -I$(MC_BUILD) -I$(PROP_BUILD) -I$(OPERATORS_BUILD) -I$(MPI_BUILD) -c $< -o $@
