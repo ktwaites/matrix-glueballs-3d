@@ -219,4 +219,28 @@ module elementary_functions
 
         exp_phase = cmplx(cos(theta), sin(theta), kind=real64)
     end function
+
+    ! Check if an input integer is a member of an integer array
+    function is_in(reference, array)
+        implicit none
+        integer(int32), intent(in) :: reference
+        integer(int32), intent(in), allocatable :: array(:)
+        logical :: is_in
+
+        integer(int32) :: num_elements, i
+
+        ! If array is not allocated, return FALSE
+        is_in = allocated(array)
+        if (.not. is_in) return
+        is_in = .false.
+
+        ! Get size of input array
+        num_elements = size(array)
+
+        ! Check reference against all array elements
+        do i = 1, num_elements
+            is_in = (reference == array(i))
+            if (is_in) return
+        enddo
+    end function
 end module

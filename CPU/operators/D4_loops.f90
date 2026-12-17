@@ -1,6 +1,6 @@
 module D4_loops
     use matrix_glueball_3d_parameters
-    use elementary_functions, only: exp_phase, is_close, is_small
+    use elementary_functions, only: exp_phase, is_close, is_small, is_in
     use linalg, only: trace
     use lattice, only: site_coordinates, site_index, periodic
     
@@ -464,18 +464,18 @@ module D4_loops
 
     ! Calculate loop propagator on all twisted configurations
     ! Function should only be called when loop data has been loaded from a file, so only data about distinct loops is stored. Therefore loop_index iterates through all loops in storage, which are automatically all distinct.
-    function loop_twisted_propagator(loops, loop_index, twisted_propagators, calculate_all) result(loop)
+    ! override is an integer array containing indices of loops that should be calculated regardless of equivalent_index
+    function loop_twisted_propagator(loops, loop_index, twisted_propagators, override) result(loop)
         implicit none
         class(loop_length), intent(inout) :: loops
         integer(int32) :: loop_index
         complex(real32) :: twisted_propagators(NCOL, NCOL, SLICE_VOLUME, SLICE_VOLUME, 0:NCOL-1, 0:NCOL-1)
-        logical, intent(in), optional :: calculate_all
+        integer(int32), intent(in), optional :: override(:)
         complex(real64) :: loop(0:NCOL-1, 0:NCOL-1, LS, LS, 8)
 
         integer :: n_x, n_y
-        integer(int32), allocatable :: transformed_coords(:,:), coords(:,:), sites(:)
+        integer(int32), allocatable :: transformed_coords(:,:), coords(:,:), sites(:), override_(:)
         integer(int32) :: g, x, y, i
-        logical :: calculate_all_
 
         ! This function should only be called if loops have been loaded from a file, and so only data about distinct loops is kept
         if (.not. loops%compressed_storage) then
@@ -496,9 +496,18 @@ module D4_loops
             error stop
         endif
 
-        ! Set default flag to calculate all symmetry transformations
-        calculate_all_ = .false.
-        if (present(calculate_all)) calculate_all_ = calculate_all
+        if (present(override)) then
+            ! Check override contains only valid loop indices
+            if (any(override < 1) .or. any(override > 8)) then
+                write(*, '(a, 4x, a)') "[Error][loop_propagator]", &
+                "invalid loop index in override"
+                error stop
+            endif
+
+            ! Set default indices of symmetry transformations to always calculate
+            allocate(override_(size(override)))
+            override_ = override
+        endif
 
         ! Check if loop should be calculated, and output 0.0 if not
         if (.not. loops%distinct_loops(loop_index)) then
@@ -514,7 +523,7 @@ module D4_loops
         ! Calculate all symmetry transformations and translations of the loop defined by vertex_coordinates
         do g = 1, 8
             ! Ignore symmetry transfomations that are not needed
-            if (calculate_all_ .or. loops%equivalent_index(g, loop_index) == 0) then
+            if (is_in(g, override_) .or. loops%equivalent_index(g, loop_index) == 0) then
                 ! Transform loop by symmetry transformation indexed by g
                 call transform_loop_vertices(loops%vertex_coordinates(:, :, loop_index), g, transformed_coords)
 

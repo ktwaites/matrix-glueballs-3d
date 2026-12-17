@@ -321,7 +321,11 @@ program main_mpi
                         endif
 
                         ! Measure loop
-                        loop = all_loops(loop_type)%loop_twisted_propagator(loop_index, propagator_matrices)
+                        loop = all_loops(loop_type)%loop_twisted_propagator(&
+                            loop_index, &
+                            propagator_matrices, &
+                            override=[1,2,7,8]&
+                        )
 
                         ! Measure glueball loops
                         glueball_loops = all_loops(loop_type)%get_glueball_loops(loop_index, loop)
