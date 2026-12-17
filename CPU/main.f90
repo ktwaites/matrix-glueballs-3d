@@ -103,7 +103,7 @@ program main_mpi
     call setup_loops()
 
     ! Initialise loops used in calculation
-    call load_all_loops(4)
+    call load_all_loops(3)
 
     ! Get total number of distinct loops in calculation
     total_number_of_distinct_loops = 0
@@ -332,7 +332,7 @@ program main_mpi
                         ! Measure torelon loops with nonzero momentum
                         do q = 1, 2
                             torelon_momentum_loops(:, :, q) &
-                            = all_loops(loop_type)%get_torelon_momentum_loops(loop_index, loop, q)
+                            = all_loops(loop_type)%get_torelon_momentum_loops(loop, q)
                         enddo
 
                         ! Measure operators for all states

@@ -100,12 +100,6 @@ module D4_states
         contains
             ! Factorise an operator based on the symmetry coefficients and equivalent indices of the operator. This returns a list of integers, that represent the coefficients of the loop symmetry transformations that should be added to construct the operator.
             procedure :: factorise_operator=>factorise_single_operator
-
-            ! Get symmetry coefficients for every operator one can construct from all provided distinct loops
-            procedure :: get_loop_coeff=>get_single_operator_state_loop_coeff
-
-            ! Measure single operator that can be constructed from a single loop and its symmetry transformations that projects onto the given state
-            procedure :: get_operator=>get_single_operator_state_operator
     end type
 
     ! Sub-class of D4_state for states where two operators can be constructed from a set of symmetry transformations of a given loop
@@ -123,12 +117,6 @@ module D4_states
         contains
             ! Factorise an operator based on the symmetry coefficients and equivalent indices of the operator. This returns a list of integers, that represent the coefficients of the loop symmetry transformations that should be added to construct the operator.
             procedure :: factorise_operator=>factorise_double_operator
-
-            ! Get symmetry coefficients for every operator one can construct from all provided distinct loops
-            procedure :: get_loop_coeff=>get_double_operator_state_loop_coeff
-
-            ! Measure single pair of operators that can be constructed from a single loop and its symmetry transformations that project onto the given state
-            procedure :: get_operator=>get_double_operator_state_operator
     end type
 
     ! Class containing variables and methods unique to q=0 J=0,2 glueballs
@@ -142,6 +130,12 @@ module D4_states
         contains
             ! Get symmetry coefficients for state, given spin and parity
             procedure :: get_sym_coeff=>get_D4_glueball_1d_irrep_sym_coeff
+
+            ! Get symmetry coefficients for every operator one can construct from all provided distinct loops
+            procedure :: get_loop_coeff=>get_D4_glueball_1d_irrep_loop_coeff
+
+            ! Measure single operator that can be constructed from a single loop and its symmetry transformations that projects onto the given state
+            procedure :: get_operator=>get_D4_glueball_1d_irrep_operator
 
             ! Initialise glueball state with given spin and parity
             procedure :: init=>init_D4_glueball_1d_irrep_state
@@ -157,6 +151,12 @@ module D4_states
         contains
             ! Get symmetry coefficients for state, given J=1 and parity
             procedure :: get_sym_coeff=>get_D4_glueball_2d_irrep_sym_coeff
+
+            ! Get symmetry coefficients for every operator one can construct from all provided distinct loops
+            procedure :: get_loop_coeff=>get_D4_glueball_2d_irrep_loop_coeff
+
+            ! Measure single pair of operators that can be constructed from a single loop and its symmetry transformations that project onto the given state
+            procedure :: get_operator=>get_D4_glueball_2d_irrep_operator
 
             ! Initialise glueball state with given J=1 and parity
             procedure :: init=>init_D4_glueball_2d_irrep_state
@@ -174,6 +174,12 @@ module D4_states
             ! Get symmetry coefficients for state, given longitudinal and transverse parity
             procedure :: get_sym_coeff=>get_torelon_sym_coeff
 
+            ! Get symmetry coefficients for every operator one can construct from all provided distinct loops
+            procedure :: get_loop_coeff=>get_torelon_loop_coeff
+
+            ! Measure single pair of operators that can be constructed from a single loop and its symmetry transformations that project onto the given state
+            procedure :: get_operator=>get_torelon_operator
+
             ! Initialise torelon state with given longitudinal and transverse parity
             procedure :: init=>init_torelon_state
     end type
@@ -189,6 +195,12 @@ module D4_states
         contains
             ! Get symmetry coefficients for state, given longitudinal momentum and transverse parity
             procedure :: get_sym_coeff=>get_torelon_momentum_sym_coeff
+
+            ! Get symmetry coefficients for every operator one can construct from all provided distinct loops
+            procedure :: get_loop_coeff=>get_torelon_momentum_loop_coeff
+
+            ! Measure single pair of operators that can be constructed from a single loop and its symmetry transformations that project onto the given state
+            procedure :: get_operator=>get_torelon_momentum_operator
 
             ! Initialise torelon state with given longitudinal momentum and transverse parity
             procedure :: init=>init_torelon_momentum_state
@@ -704,109 +716,6 @@ module D4_states
         enddo
     end function
 
-    ! Find symmetry coefficients for all distinct loops, taking into account their intraloop degeneracies
-    subroutine get_single_operator_state_loop_coeff(state)
-        implicit none
-        class(single_operator_state), intent(inout) :: state
-
-        integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type
-        integer(int32), allocatable :: number_of_distinct_loops(:), equivalent_index(:,:)
-
-        ! Get number of loop types
-        number_of_loop_types = size(all_loops)
-
-        ! Allocate storage for loop data
-        allocate(number_of_distinct_loops(number_of_loop_types))
-
-        ! Get loop data for each loop type
-        do loop_type = 1, number_of_loop_types
-            number_of_distinct_loops(loop_type) &
-            = all_loops(loop_type)%get_number_of_distinct_loops()
-        enddo
-
-        ! Set number of distinct loops
-        call state%set_number_of_distinct_loops()
-
-        ! Allocate loop coefficient array
-        if (allocated(state%loop_coefficients)) deallocate(state%loop_coefficients)
-        allocate(state%loop_coefficients(8, state%number_of_distinct_loops))
-        state%loop_coefficients = 0
-
-        ! Find loop coefficients for every distinct loop for this state
-        overall_distinct_loop_index = 0
-        do loop_type = 1, number_of_loop_types
-            ! Get indices of distinct loops and equivalent indices in this loop type
-            allocate(equivalent_index(8, number_of_distinct_loops(loop_type)))
-            equivalent_index = all_loops(loop_type)%get_equivalent_index()
-
-            ! Iterate over distinct loops in this loop type
-            ! loop_index refers to the index of the loop within the loop_length member, so includes degenerate loops. Therefore max(loop_index) >= number_of_distinct_loops(loop_type).
-            do loop_index = 1, number_of_distinct_loops(loop_type)
-                ! Update operator_index and check it has not gone out of bounds
-                overall_distinct_loop_index = overall_distinct_loop_index + 1
-                if (overall_distinct_loop_index > state%number_of_distinct_loops) then
-                    write(*, '(a, 4x, a)') "[Error][get_single_operator_state_loop_coeff]", &
-                    "operator_index has gone out of bounds"
-                    call mpi_abort(mpi_comm_world, 1, mpierr)
-                endif
-
-                ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
-                state%loop_coefficients(:, overall_distinct_loop_index) &
-                = state%factorise_operator(equivalent_index(:, loop_index))
-            enddo
-
-            ! Deallocate arrays specific to this loop type
-            deallocate(equivalent_index)
-        enddo
-
-        ! Verify all distinct loops contributing to glueball have been calculated
-        if (overall_distinct_loop_index /= state%number_of_distinct_loops) then
-            write(*, '(a, 4x, a)') "[Error][get_single_operator_state_loop_coeff]", &
-            "Not all distinct loops contributing to glueball were calculated"
-            call mpi_abort(mpi_comm_world, 1, mpierr)
-        endif
-    end subroutine
-
-    ! Calculate the single operator that can be constructed from a given set of loops, projecting onto
-    ! this state
-    ! 
-    ! Inputs:
-    !  * state: state object containing data on loops, used to sum loop transformations correctly. Also
-    !    contains index of which element of operators array result should be saved to (operator_index)
-    !  * phi(8): loops calculated from get_glueball_loops in D4_loops module for every symmetry transformation
-    !  * distinct_loop_index: overall index of distinct loop set, phi, being passed into function
-    !
-    ! Outputs:
-    !  * state%operators: array is updated with newly calculated operator at the given index with both
-    !    Re and Im parts in index 1
-    !  * state%operator_index: updated and returned ready for the next operator to be calculated
-
-    subroutine get_single_operator_state_operator(state, phi, distinct_loop_index, time_slice)
-        implicit none
-        class(single_operator_state), intent(inout) :: state
-        complex(real64), intent(in) :: phi(2, 8)
-        integer(int32) :: distinct_loop_index, time_slice
-
-        integer(int32) :: g
-
-        ! Look up whether operator should be calculated
-        if (state%operator_contributes(distinct_loop_index)) then
-            ! Update operator_index
-            state%operator_index = state%operator_index + 1
-
-            ! Compute operator contribution if loop contributes to operator
-            do g = 1, 8
-                if (state%loop_contributes(g, distinct_loop_index)) then
-                    ! Add loop contribution to operator with appropriate weighting
-                    state%operators(:, state%operator_index, time_slice) &
-                    = state%operators(:, state%operator_index, time_slice) &
-                    + cmplx(state%loop_coefficients(g, distinct_loop_index), &
-                    0.0_real64, kind=real64) * phi(:, g)
-                endif
-            enddo
-        endif
-    end subroutine
-
 
     ! ---------------------------------- double_operator_state procedures ---------------------------------- !
 
@@ -831,125 +740,6 @@ module D4_states
             endif
         enddo
     end function
-
-    ! Find symmetry coefficients for all distinct loops, taking into account their intraloop degeneracies
-    subroutine get_double_operator_state_loop_coeff(state)
-        implicit none
-        class(double_operator_state), intent(inout) :: state
-
-        integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type
-        integer(int32), allocatable :: number_of_distinct_loops(:), equivalent_index(:,:)
-
-        ! Get number of loop types
-        number_of_loop_types = size(all_loops)
-
-        ! Allocate storage for loop data
-        allocate(number_of_distinct_loops(number_of_loop_types))
-
-        ! Get loop data for each loop type
-        do loop_type = 1, number_of_loop_types
-            number_of_distinct_loops(loop_type) &
-            = all_loops(loop_type)%get_number_of_distinct_loops()
-        enddo
-
-        ! Set number of distinct loops
-        call state%set_number_of_distinct_loops()
-
-        ! Allocate loop coefficient array
-        if (allocated(state%loop_coefficients)) deallocate(state%loop_coefficients)
-        allocate(state%loop_coefficients(8, 2, state%number_of_distinct_loops))
-        state%loop_coefficients = 0
-
-        ! Find loop coefficients for every distinct loop for this state
-        overall_distinct_loop_index = 0
-        do loop_type = 1, number_of_loop_types
-            ! Get indices of distinct loops and equivalent indices in this loop type
-            allocate(equivalent_index(8, number_of_distinct_loops(loop_type)))
-            equivalent_index = all_loops(loop_type)%get_equivalent_index()
-
-            ! Iterate over distinct loops in this loop type
-            ! loop_index refers to the index of the loop within the loop_length member, so includes degenerate loops. Therefore max(loop_index) >= number_of_distinct_loops(loop_type).
-            do loop_index = 1, number_of_distinct_loops(loop_type)
-                ! Update overall_distinct_loop_index and check it has not gone out of bounds
-                overall_distinct_loop_index = overall_distinct_loop_index + 1
-                if (overall_distinct_loop_index > state%number_of_distinct_loops) then
-                    write(*, '(a, 4x, a)') "[Error][get_double_operator_state_loop_coeff]", &
-                    "operator_index has gone out of bounds"
-                    call mpi_abort(mpi_comm_world, 1, mpierr)
-                endif
-
-                ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
-                ! NOTE: these defintions swap the 1+ and 1- defintions wrt to the old code, but this is not an issue as these states should be degenerate on the lattice.
-                state%loop_coefficients(:, :, overall_distinct_loop_index) &
-                = state%factorise_operator(equivalent_index(:, loop_index))
-
-                ! Check if either factorised operator is zero. If one is, it is automatically rejected in the calculation. If neither are zero, we must check for linear-dependence between them
-                if (any(state%loop_coefficients(:, 1, overall_distinct_loop_index) /= 0) &
-                .and. any(state%loop_coefficients(:, 2, overall_distinct_loop_index) /= 0)) then
-                    ! If the vectors are not linearly-independent, take only the first operator by artifically setting the second operator to 0
-                    if (.not. check_integer_LI(&
-                        state%loop_coefficients(:, 1, overall_distinct_loop_index), &
-                        state%loop_coefficients(:, 2, overall_distinct_loop_index)&
-                    )) then
-                        state%loop_coefficients(:, 2, overall_distinct_loop_index) = 0
-                    endif
-                endif
-            enddo
-
-            ! Deallocate arrays specific to this loop type
-            deallocate(equivalent_index)
-        enddo
-
-        ! Verify all distinct loops contributing to glueball have been calculated
-        if (overall_distinct_loop_index /= state%number_of_distinct_loops) then
-            write(*, '(a, 4x, a)') "[Error][get_double_operator_state_loop_coeff]", &
-            "Not all distinct loops contributing to glueball were calculated"
-            call mpi_abort(mpi_comm_world, 1, mpierr)
-        endif
-    end subroutine
-
-    ! Calculate the pair of operators that can be constructed from a given set of loops, projecting onto
-    ! this state
-    !
-    ! Inputs:
-    !  * state: state object containing data on loops, used to sum loop transformations correctly. Also
-    !    contains index of which element of operators array result should be saved to (operator_index)
-    !  * phi(8): loops calculated from get_glueball_loops in D4_loops module for every symmetry transformation
-    !  * distinct_loop_index: overall index of distinct loop set, phi, being passed into function
-    !
-    ! Outputs:
-    !  * state%operators: array is updated with newly calculated operator at the given index with both
-    !    Re and Im parts in index 1
-    !  * state%operator_index: updated and returned ready for the next operator to be calculated
-
-    subroutine get_double_operator_state_operator(state, phi, distinct_loop_index, time_slice)
-        implicit none
-        class(double_operator_state), intent(inout) :: state
-        complex(real64), intent(in) :: phi(2, 8)
-        integer(int32) :: distinct_loop_index, time_slice
-
-        integer(int32) :: g, i
-
-        ! Repeat for both operators that can be constructed from this loop set
-        do i = 1, 2
-            ! Look up whether operator should be calculated
-            if (state%operator_contributes(i, distinct_loop_index)) then
-                ! Update operator_index
-                state%operator_index = state%operator_index + 1
-
-                ! Compute operator contribution if loop contributes to operator
-                do g = 1, 8
-                    if (state%loop_contributes(g, i, distinct_loop_index)) then
-                        ! Add loop contribution to operator with appropriate weighting
-                        state%operators(:, state%operator_index, time_slice) &
-                        = state%operators(:, state%operator_index, time_slice) &
-                        + cmplx(state%loop_coefficients(g, i, distinct_loop_index), &
-                        0.0_real64, kind=real64) * phi(:, g)
-                    endif
-                enddo
-            endif
-        enddo
-    end subroutine
 
 
     ! --------------------------------- glueball_state_1d_irrep procedures --------------------------------- !
@@ -990,6 +780,109 @@ module D4_states
             "Invalid spin:", glueball%spin
             call mpi_abort(mpi_comm_world, 1, mpierr)
         end select
+    end subroutine
+
+    ! Find symmetry coefficients for all distinct loops, taking into account their intraloop degeneracies
+    subroutine get_D4_glueball_1d_irrep_loop_coeff(glueball)
+        implicit none
+        class(glueball_state_1d_irrep), intent(inout) :: glueball
+
+        integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type
+        integer(int32), allocatable :: number_of_distinct_loops(:), equivalent_index(:,:)
+
+        ! Get number of loop types
+        number_of_loop_types = size(all_loops)
+
+        ! Allocate storage for loop data
+        allocate(number_of_distinct_loops(number_of_loop_types))
+
+        ! Get loop data for each loop type
+        do loop_type = 1, number_of_loop_types
+            number_of_distinct_loops(loop_type) &
+            = all_loops(loop_type)%get_number_of_distinct_loops()
+        enddo
+
+        ! Set number of distinct loops
+        call glueball%set_number_of_distinct_loops()
+
+        ! Allocate loop coefficient array
+        if (allocated(glueball%loop_coefficients)) deallocate(glueball%loop_coefficients)
+        allocate(glueball%loop_coefficients(8, glueball%number_of_distinct_loops))
+        glueball%loop_coefficients = 0
+
+        ! Find loop coefficients for every distinct loop for this state
+        overall_distinct_loop_index = 0
+        do loop_type = 1, number_of_loop_types
+            ! Get indices of distinct loops and equivalent indices in this loop type
+            allocate(equivalent_index(8, number_of_distinct_loops(loop_type)))
+            equivalent_index = all_loops(loop_type)%get_equivalent_index()
+
+            ! Iterate over distinct loops in this loop type
+            ! loop_index refers to the index of the loop within the loop_length member, so includes degenerate loops. Therefore max(loop_index) >= number_of_distinct_loops(loop_type).
+            do loop_index = 1, number_of_distinct_loops(loop_type)
+                ! Update operator_index and check it has not gone out of bounds
+                overall_distinct_loop_index = overall_distinct_loop_index + 1
+                if (overall_distinct_loop_index > glueball%number_of_distinct_loops) then
+                    write(*, '(a, 4x, a)') "[Error][get_single_operator_state_loop_coeff]", &
+                    "operator_index has gone out of bounds"
+                    call mpi_abort(mpi_comm_world, 1, mpierr)
+                endif
+
+                ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
+                glueball%loop_coefficients(:, overall_distinct_loop_index) &
+                = glueball%factorise_operator(equivalent_index(:, loop_index))
+            enddo
+
+            ! Deallocate arrays specific to this loop type
+            deallocate(equivalent_index)
+        enddo
+
+        ! Verify all distinct loops contributing to glueball have been calculated
+        if (overall_distinct_loop_index /= glueball%number_of_distinct_loops) then
+            write(*, '(a, 4x, a)') "[Error][get_single_operator_state_loop_coeff]", &
+            "Not all distinct loops contributing to glueball were calculated"
+            call mpi_abort(mpi_comm_world, 1, mpierr)
+        endif
+    end subroutine
+
+    ! Calculate the single operator that can be constructed from a given set of loops, projecting onto
+    ! this state
+    ! 
+    ! Inputs:
+    !  * glueball: state object containing data on loops, used to sum loop transformations correctly. Also
+    !    contains index of which element of operators array result should be saved to (operator_index)
+    !  * phi(8): loops calculated from get_glueball_loops in D4_loops module for every symmetry transformation
+    !  * distinct_loop_index: overall index of distinct loop set, phi, being passed into function
+    !
+    ! Outputs:
+    !  * glueball%operators: array is updated with newly calculated operator at the given index with both
+    !    Re and Im parts in index 1
+    !  * glueball%operator_index: updated and returned ready for the next operator to be calculated
+
+    subroutine get_D4_glueball_1d_irrep_operator(glueball, phi, distinct_loop_index, time_slice)
+        implicit none
+        class(glueball_state_1d_irrep), intent(inout) :: glueball
+        complex(real64), intent(in) :: phi(2, 8)
+        integer(int32) :: distinct_loop_index, time_slice
+
+        integer(int32) :: g
+
+        ! Look up whether operator should be calculated
+        if (glueball%operator_contributes(distinct_loop_index)) then
+            ! Update operator_index
+            glueball%operator_index = glueball%operator_index + 1
+
+            ! Compute operator contribution if loop contributes to operator
+            do g = 1, 8
+                if (glueball%loop_contributes(g, distinct_loop_index)) then
+                    ! Add loop contribution to operator with appropriate weighting
+                    glueball%operators(:, glueball%operator_index, time_slice) &
+                    = glueball%operators(:, glueball%operator_index, time_slice) &
+                    + cmplx(glueball%loop_coefficients(g, distinct_loop_index), &
+                    0.0_real64, kind=real64) * phi(:, g)
+                endif
+            enddo
+        endif
     end subroutine
 
     ! Initialise glueball state
@@ -1084,6 +977,125 @@ module D4_states
         end select
     end subroutine
 
+    ! Find symmetry coefficients for all distinct loops, taking into account their intraloop degeneracies
+    subroutine get_D4_glueball_2d_irrep_loop_coeff(glueball)
+        implicit none
+        class(glueball_state_2d_irrep), intent(inout) :: glueball
+
+        integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type
+        integer(int32), allocatable :: number_of_distinct_loops(:), equivalent_index(:,:)
+
+        ! Get number of loop types
+        number_of_loop_types = size(all_loops)
+
+        ! Allocate storage for loop data
+        allocate(number_of_distinct_loops(number_of_loop_types))
+
+        ! Get loop data for each loop type
+        do loop_type = 1, number_of_loop_types
+            number_of_distinct_loops(loop_type) &
+            = all_loops(loop_type)%get_number_of_distinct_loops()
+        enddo
+
+        ! Set number of distinct loops
+        call glueball%set_number_of_distinct_loops()
+
+        ! Allocate loop coefficient array
+        if (allocated(glueball%loop_coefficients)) deallocate(glueball%loop_coefficients)
+        allocate(glueball%loop_coefficients(8, 2, glueball%number_of_distinct_loops))
+        glueball%loop_coefficients = 0
+
+        ! Find loop coefficients for every distinct loop for this state
+        overall_distinct_loop_index = 0
+        do loop_type = 1, number_of_loop_types
+            ! Get indices of distinct loops and equivalent indices in this loop type
+            allocate(equivalent_index(8, number_of_distinct_loops(loop_type)))
+            equivalent_index = all_loops(loop_type)%get_equivalent_index()
+
+            ! Iterate over distinct loops in this loop type
+            ! loop_index refers to the index of the loop within the loop_length member, so includes degenerate loops. Therefore max(loop_index) >= number_of_distinct_loops(loop_type).
+            do loop_index = 1, number_of_distinct_loops(loop_type)
+                ! Update overall_distinct_loop_index and check it has not gone out of bounds
+                overall_distinct_loop_index = overall_distinct_loop_index + 1
+                if (overall_distinct_loop_index > glueball%number_of_distinct_loops) then
+                    write(*, '(a, 4x, a)') "[Error][get_double_operator_state_loop_coeff]", &
+                    "operator_index has gone out of bounds"
+                    call mpi_abort(mpi_comm_world, 1, mpierr)
+                endif
+
+                ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
+                ! NOTE: these defintions swap the 1+ and 1- defintions wrt to the old code, but this is not an issue as these states should be degenerate on the lattice.
+                glueball%loop_coefficients(:, :, overall_distinct_loop_index) &
+                = glueball%factorise_operator(equivalent_index(:, loop_index))
+
+                ! Check if either factorised operator is zero. If one is, it is automatically rejected in the calculation. If neither are zero, we must check for linear-dependence between them
+                if (any(glueball%loop_coefficients(:, 1, overall_distinct_loop_index) /= 0) &
+                .and. any(glueball%loop_coefficients(:, 2, overall_distinct_loop_index) /= 0)) then
+                    ! If the vectors are not linearly-independent, take only the first operator by artifically setting the second operator to 0
+                    if (.not. check_integer_LI(&
+                        glueball%loop_coefficients(:, 1, overall_distinct_loop_index), &
+                        glueball%loop_coefficients(:, 2, overall_distinct_loop_index)&
+                    )) then
+                        glueball%loop_coefficients(:, 2, overall_distinct_loop_index) = 0
+                    endif
+                endif
+            enddo
+
+            ! Deallocate arrays specific to this loop type
+            deallocate(equivalent_index)
+        enddo
+
+        ! Verify all distinct loops contributing to glueball have been calculated
+        if (overall_distinct_loop_index /= glueball%number_of_distinct_loops) then
+            write(*, '(a, 4x, a)') "[Error][get_double_operator_state_loop_coeff]", &
+            "Not all distinct loops contributing to glueball were calculated"
+            call mpi_abort(mpi_comm_world, 1, mpierr)
+        endif
+    end subroutine
+
+    ! Calculate the pair of operators that can be constructed from a given set of loops, projecting onto
+    ! this state
+    !
+    ! Inputs:
+    !  * glueball: state object containing data on loops, used to sum loop transformations correctly. Also
+    !    contains index of which element of operators array result should be saved to (operator_index)
+    !  * phi(8): loops calculated from get_glueball_loops in D4_loops module for every symmetry transformation
+    !  * distinct_loop_index: overall index of distinct loop set, phi, being passed into function
+    !
+    ! Outputs:
+    !  * glueball%operators: array is updated with newly calculated operator at the given index with both
+    !    Re and Im parts in index 1
+    !  * glueball%operator_index: updated and returned ready for the next operator to be calculated
+
+    subroutine get_D4_glueball_2d_irrep_operator(glueball, phi, distinct_loop_index, time_slice)
+        implicit none
+        class(glueball_state_2d_irrep), intent(inout) :: glueball
+        complex(real64), intent(in) :: phi(2, 8)
+        integer(int32) :: distinct_loop_index, time_slice
+
+        integer(int32) :: g, i
+
+        ! Repeat for both operators that can be constructed from this loop set
+        do i = 1, 2
+            ! Look up whether operator should be calculated
+            if (glueball%operator_contributes(i, distinct_loop_index)) then
+                ! Update operator_index
+                glueball%operator_index = glueball%operator_index + 1
+
+                ! Compute operator contribution if loop contributes to operator
+                do g = 1, 8
+                    if (glueball%loop_contributes(g, i, distinct_loop_index)) then
+                        ! Add loop contribution to operator with appropriate weighting
+                        glueball%operators(:, glueball%operator_index, time_slice) &
+                        = glueball%operators(:, glueball%operator_index, time_slice) &
+                        + cmplx(glueball%loop_coefficients(g, i, distinct_loop_index), &
+                        0.0_real64, kind=real64) * phi(:, g)
+                    endif
+                enddo
+            endif
+        enddo
+    end subroutine
+
     ! Initialise glueball state
     subroutine init_D4_glueball_2d_irrep_state(glueball, P)
         implicit none
@@ -1172,6 +1184,125 @@ module D4_states
         PLPT = PL * PT
         torelon%symmetry_coefficients(:, 1) = [1, 0, PLPT, 0, PL, 0, PT, 0]
         torelon%symmetry_coefficients(:, 2) = [0, 1, 0, PLPT, 0, PL, 0, PT]
+    end subroutine
+
+    ! Find symmetry coefficients for all distinct loops, taking into account their intraloop degeneracies
+    subroutine get_torelon_loop_coeff(torelon)
+        implicit none
+        class(torelon_state), intent(inout) :: torelon
+
+        integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type
+        integer(int32), allocatable :: number_of_distinct_loops(:), equivalent_index(:,:)
+
+        ! Get number of loop types
+        number_of_loop_types = size(all_loops)
+
+        ! Allocate storage for loop data
+        allocate(number_of_distinct_loops(number_of_loop_types))
+
+        ! Get loop data for each loop type
+        do loop_type = 1, number_of_loop_types
+            number_of_distinct_loops(loop_type) &
+            = all_loops(loop_type)%get_number_of_distinct_loops()
+        enddo
+
+        ! Set number of distinct loops
+        call torelon%set_number_of_distinct_loops()
+
+        ! Allocate loop coefficient array
+        if (allocated(torelon%loop_coefficients)) deallocate(torelon%loop_coefficients)
+        allocate(torelon%loop_coefficients(8, 2, torelon%number_of_distinct_loops))
+        torelon%loop_coefficients = 0
+
+        ! Find loop coefficients for every distinct loop for this state
+        overall_distinct_loop_index = 0
+        do loop_type = 1, number_of_loop_types
+            ! Get indices of distinct loops and equivalent indices in this loop type
+            allocate(equivalent_index(8, number_of_distinct_loops(loop_type)))
+            equivalent_index = all_loops(loop_type)%get_equivalent_index()
+
+            ! Iterate over distinct loops in this loop type
+            ! loop_index refers to the index of the loop within the loop_length member, so includes degenerate loops. Therefore max(loop_index) >= number_of_distinct_loops(loop_type).
+            do loop_index = 1, number_of_distinct_loops(loop_type)
+                ! Update overall_distinct_loop_index and check it has not gone out of bounds
+                overall_distinct_loop_index = overall_distinct_loop_index + 1
+                if (overall_distinct_loop_index > torelon%number_of_distinct_loops) then
+                    write(*, '(a, 4x, a)') "[Error][get_double_operator_state_loop_coeff]", &
+                    "operator_index has gone out of bounds"
+                    call mpi_abort(mpi_comm_world, 1, mpierr)
+                endif
+
+                ! Add symmetry coefficients for each transformation, taking into account which transformations are degenerate
+                ! NOTE: these defintions swap the 1+ and 1- defintions wrt to the old code, but this is not an issue as these states should be degenerate on the lattice.
+                torelon%loop_coefficients(:, :, overall_distinct_loop_index) &
+                = torelon%factorise_operator(equivalent_index(:, loop_index))
+
+                ! Check if either factorised operator is zero. If one is, it is automatically rejected in the calculation. If neither are zero, we must check for linear-dependence between them
+                if (any(torelon%loop_coefficients(:, 1, overall_distinct_loop_index) /= 0) &
+                .and. any(torelon%loop_coefficients(:, 2, overall_distinct_loop_index) /= 0)) then
+                    ! If the vectors are not linearly-independent, take only the first operator by artifically setting the second operator to 0
+                    if (.not. check_integer_LI(&
+                        torelon%loop_coefficients(:, 1, overall_distinct_loop_index), &
+                        torelon%loop_coefficients(:, 2, overall_distinct_loop_index)&
+                    )) then
+                        torelon%loop_coefficients(:, 2, overall_distinct_loop_index) = 0
+                    endif
+                endif
+            enddo
+
+            ! Deallocate arrays specific to this loop type
+            deallocate(equivalent_index)
+        enddo
+
+        ! Verify all distinct loops contributing to glueball have been calculated
+        if (overall_distinct_loop_index /= torelon%number_of_distinct_loops) then
+            write(*, '(a, 4x, a)') "[Error][get_double_operator_state_loop_coeff]", &
+            "Not all distinct loops contributing to glueball were calculated"
+            call mpi_abort(mpi_comm_world, 1, mpierr)
+        endif
+    end subroutine
+
+    ! Calculate the pair of operators that can be constructed from a given set of loops, projecting onto
+    ! this state
+    !
+    ! Inputs:
+    !  * torelon: state object containing data on loops, used to sum loop transformations correctly. Also
+    !    contains index of which element of operators array result should be saved to (operator_index)
+    !  * phi(8): loops calculated from get_glueball_loops in D4_loops module for every symmetry transformation
+    !  * distinct_loop_index: overall index of distinct loop set, phi, being passed into function
+    !
+    ! Outputs:
+    !  * torelon%operators: array is updated with newly calculated operator at the given index with both
+    !    Re and Im parts in index 1
+    !  * torelon%operator_index: updated and returned ready for the next operator to be calculated
+
+    subroutine get_torelon_operator(torelon, phi, distinct_loop_index, time_slice)
+        implicit none
+        class(torelon_state), intent(inout) :: torelon
+        complex(real64), intent(in) :: phi(2, 8)
+        integer(int32) :: distinct_loop_index, time_slice
+
+        integer(int32) :: g, i
+
+        ! Repeat for both operators that can be constructed from this loop set
+        do i = 1, 2
+            ! Look up whether operator should be calculated
+            if (torelon%operator_contributes(i, distinct_loop_index)) then
+                ! Update operator_index
+                torelon%operator_index = torelon%operator_index + 1
+
+                ! Compute operator contribution if loop contributes to operator
+                do g = 1, 8
+                    if (torelon%loop_contributes(g, i, distinct_loop_index)) then
+                        ! Add loop contribution to operator with appropriate weighting
+                        torelon%operators(:, torelon%operator_index, time_slice) &
+                        = torelon%operators(:, torelon%operator_index, time_slice) &
+                        + cmplx(torelon%loop_coefficients(g, i, distinct_loop_index), &
+                        0.0_real64, kind=real64) * phi(:, g)
+                    endif
+                enddo
+            endif
+        enddo
     end subroutine
 
     ! Initialise torelon state
@@ -1263,6 +1394,111 @@ module D4_states
         ! Assign symmetry coefficients for both torelon operators that can be constructed from a single loop and its symmetry transformations
         torelon%symmetry_coefficients(:, 1) = [1, 0, 0, 0, 0, 0, torelon%parity, 0]
         torelon%symmetry_coefficients(:, 2) = [0, 1, 0, 0, 0, 0, 0, torelon%parity]
+    end subroutine
+
+    ! Find symmetry coefficients for all distinct loops, taking into account their intraloop degeneracies
+    subroutine get_torelon_momentum_loop_coeff(torelon)
+        implicit none
+        class(torelon_momentum_state), intent(inout) :: torelon
+
+        integer(int32) :: loop_index, overall_distinct_loop_index, number_of_loop_types, loop_type
+        integer(int32), allocatable :: number_of_distinct_loops(:), equivalent_index(:,:)
+
+        ! Get number of loop types
+        number_of_loop_types = size(all_loops)
+
+        ! Allocate storage for loop data
+        allocate(number_of_distinct_loops(number_of_loop_types))
+
+        ! Get loop data for each loop type
+        do loop_type = 1, number_of_loop_types
+            number_of_distinct_loops(loop_type) &
+            = all_loops(loop_type)%get_number_of_distinct_loops()
+        enddo
+
+        ! Set number of distinct loops
+        call torelon%set_number_of_distinct_loops()
+
+        ! Allocate loop coefficient array
+        if (allocated(torelon%loop_coefficients)) deallocate(torelon%loop_coefficients)
+        allocate(torelon%loop_coefficients(8, 2, torelon%number_of_distinct_loops))
+        torelon%loop_coefficients = 0
+
+        ! Find loop coefficients for every distinct loop for this state
+        overall_distinct_loop_index = 0
+        do loop_type = 1, number_of_loop_types
+            ! Get indices of distinct loops and equivalent indices in this loop type
+            allocate(equivalent_index(8, number_of_distinct_loops(loop_type)))
+            equivalent_index = all_loops(loop_type)%get_equivalent_index()
+
+            ! Iterate over distinct loops in this loop type
+            ! loop_index refers to the index of the loop within the loop_length member, so includes degenerate loops. Therefore max(loop_index) >= number_of_distinct_loops(loop_type).
+            do loop_index = 1, number_of_distinct_loops(loop_type)
+                ! Update overall_distinct_loop_index and check it has not gone out of bounds
+                overall_distinct_loop_index = overall_distinct_loop_index + 1
+                if (overall_distinct_loop_index > torelon%number_of_distinct_loops) then
+                    write(*, '(a, 4x, a)') "[Error][get_double_operator_state_loop_coeff]", &
+                    "operator_index has gone out of bounds"
+                    call mpi_abort(mpi_comm_world, 1, mpierr)
+                endif
+
+                ! Save symmetry coefficients for each without taking into account equivalent indices, as these do not contain translation information
+                torelon%loop_coefficients(:, :, overall_distinct_loop_index) = torelon%symmetry_coefficients
+            enddo
+
+            ! Deallocate arrays specific to this loop type
+            deallocate(equivalent_index)
+        enddo
+
+        ! Verify all distinct loops contributing to glueball have been calculated
+        if (overall_distinct_loop_index /= torelon%number_of_distinct_loops) then
+            write(*, '(a, 4x, a)') "[Error][get_double_operator_state_loop_coeff]", &
+            "Not all distinct loops contributing to glueball were calculated"
+            call mpi_abort(mpi_comm_world, 1, mpierr)
+        endif
+    end subroutine
+
+    ! Calculate the pair of operators that can be constructed from a given set of loops, projecting onto
+    ! this state
+    !
+    ! Inputs:
+    !  * torelon: state object containing data on loops, used to sum loop transformations correctly. Also
+    !    contains index of which element of operators array result should be saved to (operator_index)
+    !  * phi(8): loops calculated from get_glueball_loops in D4_loops module for every symmetry transformation
+    !  * distinct_loop_index: overall index of distinct loop set, phi, being passed into function
+    !
+    ! Outputs:
+    !  * torelon%operators: array is updated with newly calculated operator at the given index with both
+    !    Re and Im parts in index 1
+    !  * torelon%operator_index: updated and returned ready for the next operator to be calculated
+
+    subroutine get_torelon_momentum_operator(torelon, phi, distinct_loop_index, time_slice)
+        implicit none
+        class(torelon_momentum_state), intent(inout) :: torelon
+        complex(real64), intent(in) :: phi(2, 8)
+        integer(int32) :: distinct_loop_index, time_slice
+
+        integer(int32) :: g, i
+
+        ! Repeat for both operators that can be constructed from this loop set
+        do i = 1, 2
+            ! Look up whether operator should be calculated
+            if (torelon%operator_contributes(i, distinct_loop_index)) then
+                ! Update operator_index
+                torelon%operator_index = torelon%operator_index + 1
+
+                ! Compute operator contribution if loop contributes to operator
+                do g = 1, 8
+                    if (torelon%loop_contributes(g, i, distinct_loop_index)) then
+                        ! Add loop contribution to operator with appropriate weighting
+                        torelon%operators(:, torelon%operator_index, time_slice) &
+                        = torelon%operators(:, torelon%operator_index, time_slice) &
+                        + cmplx(torelon%loop_coefficients(g, i, distinct_loop_index), &
+                        0.0_real64, kind=real64) * phi(:, g)
+                    endif
+                enddo
+            endif
+        enddo
     end subroutine
 
     ! Initialise glueball state
