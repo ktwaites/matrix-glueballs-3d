@@ -2,7 +2,7 @@ module analysis
     use iso_fortran_env, only : int8, int32, int64, real32, real64
     use ieee_arithmetic, only: ieee_is_finite
     use elementary_functions, only: sgn
-    use linalg, only: generalised_eigenpairs, linspace
+    use linalg, only: generalised_eigenpairs, eigenpairs, linspace
 
     implicit none
 
