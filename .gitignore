@@ -68,3 +68,6 @@ Testing/
 
 # VS code
 .vscode/
+
+# Results
+results/
