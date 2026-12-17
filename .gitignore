@@ -37,6 +37,9 @@
 *.exe
 *.out
 *.app
+main
+analysis
+loop_selection
 
 # Build directories
 [Bb]uild/
