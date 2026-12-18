@@ -1603,6 +1603,9 @@ module D4_loops
         ! Initialise all loops as being distinct
         loops%distinct_loops = .true.
 
+        ! Ignore any loops where the whole set is degenerate with another
+        call loops%path_interloop_degeneracy()
+
         ! Allocate distinct_loop_index and equivalent_index
         call reset_loop_classification(loops)
 
@@ -1621,9 +1624,6 @@ module D4_loops
 
         ! Populate distinct_loop_index based on which loops have been found to be distinct
         call reset_loop_classification(loops)
-
-        ! Ignore any loops where the whole set is degenerate with another
-        call loops%path_interloop_degeneracy()
 
         ! Get degeneracies of symmetry transformations of distinct loops
         call loops%path_intraloop_degeneracy()
