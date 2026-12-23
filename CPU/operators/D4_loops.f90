@@ -3,6 +3,7 @@ module D4_loops
     use elementary_functions, only: exp_phase, is_close, is_small, is_in
     use linalg, only: trace
     use lattice, only: site_coordinates, site_index, periodic
+    use luxury, only: ranlux
     
     implicit none
 
@@ -231,10 +232,11 @@ module D4_loops
     end subroutine
 
     ! Create all loops by finding vertices of all loops up to a given number of vertices
-    subroutine create_all_loops(max_number_of_vertices, minimum_perimeter, maximum_perimeter)
+    subroutine create_all_loops(max_number_of_vertices, minimum_perimeter, maximum_perimeter, proportion)
         implicit none
         integer, intent(in) :: max_number_of_vertices
         real(real64), intent(in) :: minimum_perimeter, maximum_perimeter
+        real(real32), intent(in) :: proportion
 
         integer(int32) :: points_per_axis, number_of_vertices, number_of_loops
         integer(int32) :: loop_index, vertex, remaining_index, selected_index
@@ -242,6 +244,7 @@ module D4_loops
         integer(int32), allocatable :: all_vertex_coordinates(:,:,:), vertex_coordinates(:,:,:)
         logical, allocatable :: loop_filter(:)
         real(real64) :: perimeter
+        real(real32) :: rand_num(1)
 
         ! Verify lattice has positive extent
         if (LS <= 0) then
@@ -288,10 +291,14 @@ module D4_loops
                 enddo
 
                 ! Test if loop has a perimeter within the required range and assign the appropriate flag
+                ! Only pass test if path is randonly selected with probability proportion
                 perimeter = loop_perimeter(all_vertex_coordinates(:, :, loop_index))
-                loop_filter(loop_index) &
-                    = (perimeter >= minimum_perimeter .and. perimeter <= maximum_perimeter) &
-                    .or. (number_of_vertices == 1)
+                call ranlux(rand_num, 1)
+                loop_filter(loop_index) = &
+                    (perimeter >= minimum_perimeter &
+                    .and. perimeter <= maximum_perimeter &
+                    .and. rand_num(1) < proportion) &
+                    .or. (number_of_vertices < 3)
             enddo
 
             ! Allocate vertex coordiantes to store only selected vertices

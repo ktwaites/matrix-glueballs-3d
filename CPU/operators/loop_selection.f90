@@ -25,13 +25,14 @@ program loop_selection
     integer(int32) :: max_number_of_vertices, nargs, vertices, loop_type, num_vertices, num_distinct_loops, &
     total_number_of_distinct_loops
     real(real64) :: min_perimeter, max_perimeter
+    real(real32) :: keep_loop_probability
     character(len=15) :: arg
 
     ! Provide help for program usage
     nargs = command_argument_count()
     if (nargs /= 3) then
         write(*, '(a, 4x, a)') "[Info]", &
-        "Usage: ./loop_selection <maximum number of vertices> <min. perimeter> <max. perimeter>"
+        "Usage: ./loop_selection <maximum number of vertices> <min. perimeter> <max. perimeter> <proportion>"
         stop
     endif
 
@@ -46,6 +47,10 @@ program loop_selection
     ! Get maximum perimeter for loops from console
     call get_command_argument(3, arg)
     read(arg, *) max_perimeter
+
+    ! Get proportion of loops to keep
+    call get_command_argument(4, arg)
+    read(arg, *) keep_loop_probability
 
     ! Check number of vertices is valid
     if (max_number_of_vertices < 1) then
@@ -69,6 +74,18 @@ program loop_selection
         write(*, '(a, 4x, a)') "[Error]", &
         "minimum perimeter must be less than maximum perimeter"
         error stop
+    endif
+
+    ! Check proportion of loops to keep is valid
+    if (keep_loop_probability < 0) then
+        write(*, '(a, 4x, a)') "[Error]", &
+        "proportion of loops to keep must be positive"
+        error stop
+    endif
+    if (keep_loop_probability > 1.0) then
+        write(*, '(a, 4x, a)') "[Warning]", &
+        "Input proportion of loops to keep greater than 1. Keeping all loops."
+        keep_loop_probability = 1.0_real32
     endif
 
     ! Load all parameters from file
@@ -100,7 +117,7 @@ program loop_selection
     call setup_loops()
 
     ! Create loops based on number of vertices requested
-    call create_all_loops(max_number_of_vertices, min_perimeter, max_perimeter)
+    call create_all_loops(max_number_of_vertices, min_perimeter, max_perimeter, keep_loop_probability)
 
     ! Get degeneracies of all loops
     do vertices = 1, max_number_of_vertices
@@ -118,6 +135,9 @@ program loop_selection
 
     ! Output data about loops
     write(*, '(a, 9x, a, i0)') "[Info][Operators]", "Number of loop types = ", size(all_loops)
+    write(*, '(a, 9x, a, f0.2)') "[Info][Operators]", "Minimum perimeter = ", min_perimeter
+    write(*, '(a, 9x, a, f0.2)') "[Info][Operators]", "Maximum perimeter = ", max_perimeter
+    write(*, '(a, 9x, a, f4.2)') "[Info][Operators]", "Proportion of kept loops = ", keep_loop_probability
     total_number_of_distinct_loops = 0
     do loop_type = 1, size(all_loops)
         num_vertices = all_loops(loop_type)%get_number_of_vertices()
