@@ -67,7 +67,7 @@ $(STAGGERED): propagators/staggered_fermion.f90 $(PARAMETERS) $(LINALG) $(LATTIC
 $(MPI_PROCEDURES): mpi/mpi_procedures.f90 $(PARAMETERS) | $(MPI_BUILD)
 	$(MPIC) $(FFLAGS) -J$(MPI_BUILD) -I$(MPI_BUILD) -I$(MC_BUILD) -c $< -o $@
 
-$(OPERATORS_BUILD)/D4_loops.o: operators/D4_loops.f90 $(PARAMETERS) $(ELEMENTARY) $(LINALG) $(LATTICE) | $(OPERATORS_BUILD)
+$(OPERATORS_BUILD)/D4_loops.o: operators/D4_loops.f90 $(PARAMETERS) $(ELEMENTARY) $(LINALG) $(RANLUX) $(LATTICE) | $(OPERATORS_BUILD)
 	$(MPIC) $(FFLAGS) -J$(OPERATORS_BUILD) -I$(OPERATORS_BUILD) -I$(MC_BUILD) -c $< -o $@
 
 $(OPERATORS_BUILD)/annulus_class.o: operators/annulus_class.f90 $(PARAMETERS) $(LINALG) $(LATTICE) | $(OPERATORS_BUILD)

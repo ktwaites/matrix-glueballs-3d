@@ -292,13 +292,17 @@ module D4_loops
 
                 ! Test if loop has a perimeter within the required range and assign the appropriate flag
                 ! Only pass test if path is randonly selected with probability proportion
-                perimeter = loop_perimeter(all_vertex_coordinates(:, :, loop_index))
-                call ranlux(rand_num, 1)
-                loop_filter(loop_index) = &
-                    (perimeter >= minimum_perimeter &
-                    .and. perimeter <= maximum_perimeter &
-                    .and. rand_num(1) < proportion) &
-                    .or. (number_of_vertices < 3)
+                if (number_of_vertices > 2) then
+                    perimeter = loop_perimeter(all_vertex_coordinates(:, :, loop_index))
+                    if (perimeter >= minimum_perimeter .and. perimeter <= maximum_perimeter) then
+                        call ranlux(rand_num, 1)
+                        loop_filter(loop_index) = (rand_num(1) < proportion)
+                    else
+                        loop_filter(loop_index) = .false.
+                    endif
+                else
+                    loop_filter(loop_index) = .true.
+                endif
             enddo
 
             ! Allocate vertex coordiantes to store only selected vertices
