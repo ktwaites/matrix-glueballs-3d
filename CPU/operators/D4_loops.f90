@@ -53,6 +53,50 @@ module D4_loops
 
     contains
 
+    ! Get the minimum Euclidean distance between two integer-indexed lattice points on the torus
+    function Euclidean_distance(point_a, point_b)
+        implicit none
+        integer(int32), intent(in) :: point_a(2), point_b(2)
+        real(real64) :: Euclidean_distance
+
+        integer(int32) :: separation(2)
+
+        separation = abs(periodic(point_b) - periodic(point_a))
+        separation = min(separation, LS - separation)
+        Euclidean_distance = sqrt(sum(real(separation, kind=real64)**2))
+    end function
+
+    ! Get the perimeter of a loop given by a set of ordered vetrtex coordinates
+    function loop_perimeter(vertex_coordinates)
+        implicit none
+        integer(int32), intent(in) :: vertex_coordinates(:,:)
+        real(real64) :: loop_perimeter
+
+        integer(int32) :: number_of_vertices, i
+
+        ! Check input vertices are in 2 dimensions
+        if (size(vertex_coordinates, dim=1) /= 2) then
+            write(*, '(a, 4x, a)') "[Error][loop_perimeter]", &
+            "vertex_coordiantes must have shape (2, <number of vertices>)"
+            error stop
+        endif
+
+        ! Get number of vertices
+        number_of_vertices = size(vertex_coordinates, dim=2)
+
+        ! Compute perimeter by summing minimum distances between successive points
+        loop_perimeter = Euclidean_distance(&
+            vertex_coordinates(:, number_of_vertices), &
+            vertex_coordinates(:, 1) &
+        )
+        do i = 1, number_of_vertices - 1
+            loop_perimeter = loop_perimeter + Euclidean_distance(&
+                vertex_coordinates(:, i), &
+                vertex_coordinates(:, i+1) &
+            )
+        enddo
+    end function
+
     ! Check loop classes used in calculation are valid and get number of distinct loops
     subroutine validate_loops()
         implicit none
@@ -187,14 +231,17 @@ module D4_loops
     end subroutine
 
     ! Create all loops by finding vertices of all loops up to a given number of vertices
-    subroutine create_all_loops(max_number_of_vertices)
+    subroutine create_all_loops(max_number_of_vertices, minimum_perimeter, maximum_perimeter)
         implicit none
         integer, intent(in) :: max_number_of_vertices
+        real(real64), intent(in) :: minimum_perimeter, maximum_perimeter
 
         integer(int32) :: points_per_axis, number_of_vertices, number_of_loops
-        integer(int32) :: loop_index, vertex, remaining_index
+        integer(int32) :: loop_index, vertex, remaining_index, selected_index
         character(len=32) :: loop_set_name
-        integer(int32), allocatable :: vertex_coordinates(:,:,:)
+        integer(int32), allocatable :: all_vertex_coordinates(:,:,:), vertex_coordinates(:,:,:)
+        logical, allocatable :: loop_filter(:)
+        real(real64) :: perimeter
 
         ! Verify lattice has positive extent
         if (LS <= 0) then
@@ -222,21 +269,52 @@ module D4_loops
         allocate(all_loops(max_number_of_vertices))
         do number_of_vertices = max_number_of_vertices, 1, -1
             ! Allocate vertex_coordinates to contain coordinates of all loops
-            allocate(vertex_coordinates(2, number_of_vertices, number_of_loops))
+            allocate(&
+                all_vertex_coordinates(2, number_of_vertices, number_of_loops), &
+                loop_filter(number_of_loops)&
+            )
 
             ! Read each zero-based index as digits in base points_per_axis.
             ! The x coordinate varies fastest, then y, then the next vertex.
             ! The digits of remaining_index in base points_per_axis are unique, and completely cover the basis of lattice points that are desired.
             do loop_index = 1, number_of_loops
-                vertex_coordinates(:, 1, loop_index) = 0
+                all_vertex_coordinates(:, 1, loop_index) = 0
                 remaining_index = loop_index - 1
                 do vertex = 2, number_of_vertices
-                    vertex_coordinates(1, vertex, loop_index) = mod(remaining_index, points_per_axis)
+                    all_vertex_coordinates(1, vertex, loop_index) = mod(remaining_index, points_per_axis)
                     remaining_index = remaining_index / points_per_axis
-                    vertex_coordinates(2, vertex, loop_index) = mod(remaining_index, points_per_axis)
+                    all_vertex_coordinates(2, vertex, loop_index) = mod(remaining_index, points_per_axis)
                     remaining_index = remaining_index / points_per_axis
                 enddo
+
+                ! Test if loop has a perimeter within the required range and assign the appropriate flag
+                perimeter = loop_perimeter(all_vertex_coordinates(:, :, loop_index))
+                loop_filter(loop_index) &
+                    = (perimeter >= minimum_perimeter .and. perimeter <= maximum_perimeter) &
+                    .or. (number_of_vertices == 1)
             enddo
+
+            ! Allocate vertex coordiantes to store only selected vertices
+            allocate(vertex_coordinates(2, number_of_vertices, count(loop_filter)))
+
+            ! Save selected vertex coordiantes in container
+            selected_index = 0
+            do loop_index = 1, number_of_loops
+                if (loop_filter(loop_index)) then
+                    selected_index = selected_index + 1
+                    vertex_coordinates(:, :, selected_index) = all_vertex_coordinates(:, :, loop_index)
+                endif
+            enddo
+
+            ! Check all selected loop indices have been saved
+            if (selected_index /= count(loop_filter)) then
+                write(*, '(a, 4x, a)') "[Error][create_all_loops]", &
+                "selected_index invalid"
+                error stop
+            endif
+
+            ! Deallocate all vertex coordinates container and flags ready for next length loops
+            deallocate(all_vertex_coordinates, loop_filter)
 
             ! Define loop set name
             write(loop_set_name, '(a,i0,a)') 'all_loops_', number_of_vertices, '_vertices'

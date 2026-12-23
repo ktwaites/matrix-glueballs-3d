@@ -24,18 +24,28 @@ program loop_selection
     complex(real32), allocatable :: propagator_matrix(:,:,:,:)
     integer(int32) :: max_number_of_vertices, nargs, vertices, loop_type, num_vertices, num_distinct_loops, &
     total_number_of_distinct_loops
+    real(real64) :: min_perimeter, max_perimeter
     character(len=15) :: arg
 
     ! Provide help for program usage
     nargs = command_argument_count()
-    if (nargs /= 1) then
-        write(*, '(a, 4x, a)') "[Info]", "Usage: ./loop_selection <maximum number of vertices>"
+    if (nargs /= 3) then
+        write(*, '(a, 4x, a)') "[Info]", &
+        "Usage: ./loop_selection <maximum number of vertices> <min. perimeter> <max. perimeter>"
         stop
     endif
 
     ! Get max number of vertices from console
     call get_command_argument(1, arg)
     read(arg, *) max_number_of_vertices
+
+    ! Get minimum perimeter of loops from console
+    call get_command_argument(2, arg)
+    read(arg, *) min_perimeter
+
+    ! Get maximum perimeter for loops from console
+    call get_command_argument(3, arg)
+    read(arg, *) max_perimeter
 
     ! Check number of vertices is valid
     if (max_number_of_vertices < 1) then
@@ -47,6 +57,18 @@ program loop_selection
         write(*, '(a, 4x, a)') "[Warning]", &
         "Maximum number of vertices cannot exceed 8. Calculating loops upto and including 8 vertices."
         max_number_of_vertices = 8
+    endif
+
+    ! Check perimeters are valid
+    if (min_perimeter < 0 .or. max_perimeter < 0) then
+        write(*, '(a, 4x, a)') "[Error]", &
+        "Permieter limits must be positive"
+        error stop
+    endif
+    if (min_perimeter >= max_perimeter) then
+        write(*, '(a, 4x, a)') "[Error]", &
+        "minimum perimeter must be less than maximum perimeter"
+        error stop
     endif
 
     ! Load all parameters from file
@@ -78,7 +100,7 @@ program loop_selection
     call setup_loops()
 
     ! Create loops based on number of vertices requested
-    call create_all_loops(max_number_of_vertices)
+    call create_all_loops(max_number_of_vertices, min_perimeter, max_perimeter)
 
     ! Get degeneracies of all loops
     do vertices = 1, max_number_of_vertices
