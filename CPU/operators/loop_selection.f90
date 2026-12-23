@@ -30,7 +30,7 @@ program loop_selection
 
     ! Provide help for program usage
     nargs = command_argument_count()
-    if (nargs /= 3) then
+    if (nargs /= 4) then
         write(*, '(a, 4x, a)') "[Info]", &
         "Usage: ./loop_selection <maximum number of vertices> <min. perimeter> <max. perimeter> <proportion>"
         stop
